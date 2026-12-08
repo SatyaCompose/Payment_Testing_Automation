@@ -139,6 +139,15 @@ export async function continueToShipping(page: Page, log: Logger): Promise<void>
     .or(page.getByLabel(/city|suburb|town/i))
     .first();
 
+  // The site's async email check can swallow the first click and show
+  // "We couldn't fully verify your email … You can still continue" — the
+  // form stays on step 1 until Continue is pressed again (seen live, 2.2).
+  if (clickable && !(await shippingReady.waitFor({ state: 'visible', timeout: 8_000 }).then(() => true, () => false))
+      && (await continueBtn.isVisible().catch(() => false))) {
+    log('  → still on the customer step after the click — clicking Continue again');
+    await continueBtn.click({ force: true });
+  }
+
   try {
     await expect(shippingReady).toBeVisible({ timeout: 20_000 });
     log('  ✓ step 2 is visible');

@@ -202,6 +202,14 @@ export async function selectShippingMethod(
       await strat.fn().catch((err) => log(`  · ${strat.name} threw: ${(err as Error).message?.split('\n')[0]}`));
       if (await roleControl.isChecked().catch(() => false)) {
         log(`  · toggled via "${strat.name}"`);
+        // The site saves the method async and can revert it while still
+        // refreshing (seen live: Express ticked, Standard committed). Let the
+        // save land, then require the tick to have survived.
+        await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => undefined);
+        if (!(await roleControl.isChecked().catch(() => false))) {
+          log(`  · "${strat.name}" was reverted by the site after saving — trying next`);
+          continue;
+        }
         const verdict = await verifyShippingSelection(page, target, others, targetAliases);
         if (verdict.ok) {
           log(`  ✓ ${method} shipping selected via accessible name`);

@@ -36,9 +36,8 @@ const SKIP_GOOGLE = /^(1|true|yes)$/i.test(process.env.SIGNIN_SKIP_GOOGLE ?? '')
 function signInContextOptions() {
   const chromeDesktop = devices['Desktop Chrome'];
   return {
-    viewport: { width: 1920, height: 1080 },
+    viewport: null, // page follows the window size, as in the chromium-desktop project
     userAgent: chromeDesktop.userAgent,
-    deviceScaleFactor: chromeDesktop.deviceScaleFactor,
     isMobile: chromeDesktop.isMobile,
     hasTouch: chromeDesktop.hasTouch,
   };
@@ -249,7 +248,7 @@ async function main() {
   const browser = await chromium.launch({
     headless: false,
     channel: process.env.SIGNIN_CHANNEL || 'chrome',
-    args: ['--disable-blink-features=AutomationControlled'],
+    args: ['--start-maximized', '--disable-blink-features=AutomationControlled'],
   }).catch(async () => {
     // Fall back to Playwright's bundled Chromium if real Chrome isn't installed.
     console.log('(Real Chrome not found — falling back to bundled Chromium.)');

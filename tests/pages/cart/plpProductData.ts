@@ -7,6 +7,7 @@ export interface PlpStockStatusEntry {
   id?: string;
   name?: string;
   availability?: number;
+  band?: string;
   channelType?: string;
 }
 
@@ -131,6 +132,8 @@ function normalizeProduct(raw: unknown): PlpProduct | null {
           id: asStr(s.id),
           name: asStr(s.name),
           availability: asNum(s.availability),
+          // Guests get a stock band instead of a count (seen live: "band":"in_stock").
+          band: asStr(s.band),
           channelType: asStr(s.channelType),
         }))
     : undefined;
@@ -206,10 +209,10 @@ function qualifyingReason(p: PlpProduct, requirement: ShippingMethod): string | 
     case 'cnc': {
       if (p.buyBoxCNCMessage?.isInStock !== true) return null;
       const storeHit = (p.stockStatus ?? []).find(
-        (s) => s.channelType === 'Store' && typeof s.availability === 'number' && s.availability > 0,
+        (s) => s.channelType === 'Store' && ((typeof s.availability === 'number' && s.availability > 0) || s.band === 'in_stock'),
       );
       if (!storeHit) return null;
-      return `buyBoxCNCMessage.isInStock=true, in-stock store "${storeHit.name ?? storeHit.id ?? '?'}" (qty ${storeHit.availability})`;
+      return `buyBoxCNCMessage.isInStock=true, in-stock store "${storeHit.name ?? storeHit.id ?? '?'}" (${storeHit.availability !== undefined ? `qty ${storeHit.availability}` : `band ${storeHit.band}`})`;
     }
     case 'express': {
       if (p.isAvailableOnline === false) return null;

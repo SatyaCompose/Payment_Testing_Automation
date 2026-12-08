@@ -87,6 +87,10 @@ async function doAddRandomProductFromSearch(
   log(`STEP 3/6 · typing "${term}" and pressing Enter`);
   await searchbox.fill(term);
   await page.keyboard.press('Enter');
+  // The search is a client-side navigation, so the load state is already
+  // "loaded" the instant Enter is pressed — without waiting for the URL, the
+  // reload below re-rendered the home page and found no products.
+  await page.waitForURL(/\/search\?/, { timeout: 30_000 });
   await page.waitForLoadState('domcontentloaded');
   await waitForOverlay();
   await dismissInsiderOverlay(page, log);
@@ -323,13 +327,14 @@ async function applyExpressDeliveryFilter(
   // cards carry an "Express delivery available" badge too, and an <a>
   // match there navigated to the product page instead of filtering.
   const facetControl = 'input[type="checkbox"], input[type="radio"], [role="checkbox"], [role="radio"]';
-  const filter = page
-    .locator('label, button, [role="button"], [role="checkbox"]')
-    .filter({ hasText: /express\s*delivery\s*available/i })
-    .filter({ has: page.locator(facetControl) })
-    .filter({ visible: true })
-    .first();
-  if (!(await filter.count().catch(() => 0))) {
+  // Superseded 2026-12: the facet is now a quick-filter pill — a plain
+  // <button> named "Express delivery available" beside "Show filters", with
+  // no checkbox inside (seen live). Product cards say "Express Post
+  // available", so the exact button name cannot match a card.
+  const filter = page.getByRole('button', { name: 'Express delivery available', exact: true });
+  // The facet sidebar renders after the result grid, so wait for it rather
+  // than sampling the DOM the instant the search URL lands.
+  if (!(await filter.waitFor({ state: 'visible', timeout: 15_000 }).then(() => true, () => false))) {
     throw new Error('No "Express delivery available" filter facet on the results page');
   }
   await filter.scrollIntoViewIfNeeded().catch(() => undefined);

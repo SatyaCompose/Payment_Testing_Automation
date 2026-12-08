@@ -256,7 +256,11 @@ export class CheckoutFlow {
     // so their cart is empty by definition.
     let skipAdd = false;
     if (config.userType === 'logged-in') {
-      skipAdd = await this.cart.probeHasItems().catch(() => false);
+      await this.login.ensureSignedIn();
+      // Leftovers can't be reused when the cart must be clean (CNC) or reach a
+      // minimum (Afterpay): a stale $94 CNC cart was refused by Afterpay.
+      const needsFreshCart = config.shipping === 'cnc' || config.minCartTotalAud !== undefined;
+      skipAdd = !needsFreshCart && (await this.cart.probeHasItems().catch(() => false));
       if (skipAdd) {
         console.log('[CheckoutFlow] logged-in cart already has items — skipping product add, proceeding via /cart');
       }

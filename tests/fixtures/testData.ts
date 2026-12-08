@@ -51,17 +51,25 @@ export function randomPhoneNumber(): string {
  * domain with `TEMP_EMAIL_DOMAIN` if you prefer mail.tm, sharklasers, etc.
  */
 export function randomTempEmail(): string {
-  const domain = process.env.TEMP_EMAIL_DOMAIN ?? 'yopmail.com';
   const rand = Math.random().toString(36).slice(2, 10);
+  // KWH's email validator intermittently rejects disposable-inbox domains
+  // ("We are unable to validate your email address"). With a real mailbox
+  // in NEW_USER_EMAIL_BASE, each new user is a plus-alias of it instead.
+  const base = process.env.NEW_USER_EMAIL_BASE;
+  if (base?.includes('@')) {
+    const [local, baseDomain] = base.split('@');
+    return `${local}+kwh${Date.now().toString(36)}${rand}@${baseDomain}`;
+  }
+  const domain = process.env.TEMP_EMAIL_DOMAIN ?? 'yopmail.com';
   return `kwhtest-${Date.now()}-${rand}@${domain}`;
 }
 
 export function guestBuyer(overrides: Partial<BuyerDetails> = {}): BuyerDetails {
   return {
-    firstName: 'QA',
-    lastName: 'Tester',
+    firstName: process.env.BUYER_FIRST_NAME || 'QA',
+    lastName: process.env.BUYER_LAST_NAME || 'Tester',
     email: process.env.GUEST_EXISTING_EMAIL || process.env.TEST_USER_EMAIL || 'qa2000tester@gmail.com',
-    phone: randomPhoneNumber(),
+    phone: process.env.BUYER_PHONE || randomPhoneNumber(),
     ...overrides,
   };
 }

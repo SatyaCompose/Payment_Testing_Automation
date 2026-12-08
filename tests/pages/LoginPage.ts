@@ -109,6 +109,29 @@ export class LoginPage extends BasePage {
   }
 
   /**
+   * Sign in BEFORE anything goes in the cart. Logging in at checkout swaps
+   * the guest cart for the account's cart (seen live: knife added as guest,
+   * cart empty after login → /checkout bounces to /cart). The saved Kinde
+   * session makes this a silent round trip.
+   */
+  async ensureSignedIn(): Promise<void> {
+    if (await this.isSignedIn()) return;
+    // eslint-disable-next-line no-console
+    console.log('[LoginPage] not signed in — silent Kinde round trip before adding to cart');
+    await this.open();
+    await this.page.waitForURL((u) => u.origin === STAGING_ORIGIN && !u.pathname.startsWith('/api/auth'), { timeout: 30_000 });
+    // The return lands on /?code=… and the app exchanges the code client-side
+    // — navigating away now would abort it, so wait for the customer state.
+    const signedIn = await expect
+      .poll(() => this.isSignedIn(), { timeout: 30_000 })
+      .toBe(true)
+      .then(() => true, () => false);
+    if (!signedIn) {
+      throw new Error('Could not sign in from the saved session — run `npm run auth:email` to refresh it.');
+    }
+  }
+
+  /**
    * KWH mirrors the signed-in customer into localStorage (`customerId` /
    * `customerInfo`), which is a far more reliable signal than the header — the
    * account icon renders for guests too. The rule itself lives in

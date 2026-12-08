@@ -78,6 +78,15 @@ export class CartPage extends BasePage {
   async probeHasItems(): Promise<boolean> {
     await this.open();
     await this.waitForLoadingOverlay();
+    // An empty cart still shows prices (wishlist / recommendation tiles),
+    // which the total reader's fallback would mistake for a cart total.
+    const empty = this.page.getByText('Your cart is currently empty');
+    const checkout = this.page.getByRole('button', { name: /checkout/i }).or(this.page.getByRole('link', { name: /checkout/i }));
+    await empty.or(checkout).first().waitFor({ state: 'visible', timeout: 15_000 }).catch(() => undefined);
+    if (await empty.isVisible().catch(() => false)) {
+      this.log('probeHasItems: cart is empty');
+      return false;
+    }
     const total = await getCartTotalAud(this.page).catch(() => 0);
     this.log(`probeHasItems: /cart total = $${total.toFixed(2)}`);
     return total > 0;
@@ -99,8 +108,11 @@ export class CartPage extends BasePage {
       // add — no extra /cart navigation, and the value reflects the item
       // we just added (unlike a /cart navigation which sometimes drops
       // the flyout's uncommitted state on staging).
-      const total = await getCartTotalFromFlyout(this.page);
-      this.log(`  cart total after ${attempt + 1} product(s): $${total.toFixed(2)} (from flyout)`);
+      // Subtotal, not total: the flyout total includes standard shipping,
+      // which Click & Collect waives — a $94 CNC cart read as $104 and
+      // Afterpay ($100 minimum) refused it (seen live on AP 5.1).
+      const total = await getCartTotalFromFlyout(this.page, 'subtotal');
+      this.log(`  cart subtotal after ${attempt + 1} product(s): $${total.toFixed(2)} (from flyout)`);
       if (total > minAud) return total;
     }
     throw new Error(`Cart total did not exceed ${minAud} AUD after ${maxAttempts} random products`);

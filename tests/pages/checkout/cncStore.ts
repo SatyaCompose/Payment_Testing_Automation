@@ -10,10 +10,11 @@ import {
 
 const CNC_TAB_RE = /click\s*(&|and)\s*collect|pick\s*up\s*in\s*store|in-store\s*pickup|store\s*pickup/i;
 const CNC_LAYOUT_MARKER_RE =
-  /your selected store is|change store|who will pick up your order|billing address|stores? with stock close to your location|check store stock|confirm pickup store|select another store/i;
+  // No "billing address" here: the Ship layout shows it too (false pass, seen live on 5.1).
+  /your selected store is|change store|who will pick up your order|stores? with stock close to your location|check store stock|confirm pickup store|select another store/i;
 const DRAWER_HEADING_RE = /check store stock|please select a store where all products are in stock/i;
 const STOCK_WARNING_RE =
-  /not all (of )?your items are in stock|items are out of stock for collection|below items are out of stock/i;
+  /not all (of )?your items are in stock|items are out of stock for collection|below items are out of stock|no longer available for click and collect/i;
 const AU_ADDRESS_RE = /\b(?:ACT|NSW|VIC|QLD|SA|WA|TAS|NT)[, ]+\d{4}\b/;
 /**
  * Triggers that open the KWH "Check store stock" drawer, in the order we
@@ -204,11 +205,12 @@ export async function selectFirstInStockCncStore(page: Page, log: Logger): Promi
   // shown. Typical for logged-in users with a saved default store.
   const preSelected = page.getByText(/your selected store is|selected store\s*:/i).first();
   const isPreSelected = await preSelected.isVisible({ timeout: 4_000 }).catch(() => false);
+  // isVisible() doesn't wait; the warning renders after the store does, so give it a moment.
   const stockWarningVisible = await page
     .getByText(STOCK_WARNING_RE)
     .first()
-    .isVisible({ timeout: 500 })
-    .catch(() => false);
+    .waitFor({ state: 'visible', timeout: isPreSelected ? 5_000 : 500 })
+    .then(() => true, () => false);
 
   if (isPreSelected && !stockWarningVisible) {
     const text = ((await preSelected.textContent().catch(() => null)) ?? '').trim();

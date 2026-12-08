@@ -35,14 +35,15 @@ export async function getCartTotalAud(page: Page): Promise<number> {
  * Scopes the read to the flyout so it never picks up a "Total" from the
  * order summary of the underlying page.
  */
-export async function getCartTotalFromFlyout(page: Page): Promise<number> {
+export async function getCartTotalFromFlyout(page: Page, line: 'total' | 'subtotal' = 'total'): Promise<number> {
   // Walk the entire document — the flyout is the only place with a
   // "Total (Incl. GST) $N.NN" line while we're on a product / listing
   // page. Trying to scope to a specific flyout locator has proven
   // fragile (KWH's drawer container name changes across builds); a
   // whole-page walk with tight text filters is more reliable.
-  const result = await page.evaluate(() => {
+  const result = await page.evaluate((line) => {
     const priceRe = /\$([\d,]+\.\d{2})/;
+    const wantSub = line === 'subtotal';
     const walk = Array.from(document.querySelectorAll('*')) as HTMLElement[];
     let best: { text: string; amount: number; size: number } | null = null;
     for (const node of walk) {
@@ -53,8 +54,8 @@ export async function getCartTotalFromFlyout(page: Page): Promise<number> {
       const text = (node.textContent || '').replace(/\s+/g, ' ').trim();
       // Cap length — a page-wide container would exceed this and be skipped.
       if (!text || text.length > 80) continue;
-      if (!/^total\b/i.test(text)) continue;
-      if (/\bsubtotal\b/i.test(text)) continue;
+      if (wantSub ? !/^subtotal\b/i.test(text) : !/^total\b/i.test(text)) continue;
+      if (!wantSub && /\bsubtotal\b/i.test(text)) continue;
       const m = text.match(priceRe);
       if (!m) continue;
       const size = text.length;
@@ -63,7 +64,7 @@ export async function getCartTotalFromFlyout(page: Page): Promise<number> {
       }
     }
     return best;
-  });
+  }, line);
   if (!result) {
     console.log('[getCartTotalFromFlyout] no total-shaped element found on page');
     return 0;

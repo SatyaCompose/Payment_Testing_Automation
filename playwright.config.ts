@@ -67,11 +67,11 @@ export default defineConfig({
       name: 'chromium-desktop',
       use: {
         ...devices['Desktop Chrome'],
-        // Full-HD viewport so the page area fills modern monitors when
-        // the browser window is maximised. `viewport: null` would let
-        // the OS window size take over, but conflicts with the device
-        // preset's deviceScaleFactor — an explicit size sidesteps that.
-        viewport: { width: 1920, height: 1080 },
+        // No fixed viewport: the page follows the real window, so it fills the screen when maximised and re-fits on resize (a
+        // fixed 1920x1080 page was cut off in any smaller window). `null`
+        // cannot be combined with a deviceScaleFactor, so that is cleared.
+        viewport: null,
+        deviceScaleFactor: undefined,
         launchOptions: {
           args: [
             '--start-maximized',

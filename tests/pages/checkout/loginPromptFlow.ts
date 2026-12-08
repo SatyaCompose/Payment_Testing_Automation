@@ -173,6 +173,15 @@ export async function handleLoginPromptIfPresent(
     .waitFor({ state: 'visible', timeout: 15_000 })
     .catch(() => undefined);
 
+  // A signed-in checkout shows "<email> Log out". It first paints the guest
+  // "Already have an account? Log in" prompt and swaps once the account
+  // loads, so give the signed-in marker a moment before believing the prompt.
+  const signedIn = page.getByText('Log out', { exact: true });
+  if (await signedIn.waitFor({ state: 'visible', timeout: 8_000 }).then(() => true, () => false)) {
+    log('already signed in ("Log out" is showing) — no login needed');
+    return;
+  }
+
   // 2. Locate the Log in link/button in the "Already have an account?
   //    Log in or continue as guest." sentence.
   const loginBtn = await findLoginControl(page, log);
@@ -256,6 +265,11 @@ export async function handleLoginPromptIfPresent(
     ]);
 
     if (!second) {
+      // The round-trip can finish before any URL wait catches it.
+      if (await signedIn.isVisible().catch(() => false)) {
+        log('  → signed in after the click ("Log out" is showing)');
+        return;
+      }
       throw new Error(
         `After clicking Log in (native+JS), page did not open Kinde. url=${page.url().slice(0, 120)}  element=${JSON.stringify(elInfo)}`,
       );
@@ -316,5 +330,20 @@ async function settleAfterOAuthCallback(
     .catch(() => log('  ! did not land on KWH /checkout within 30s — will still probe'));
   await page.waitForLoadState('networkidle', { timeout: 20_000 }).catch(() => undefined);
   await waitForOverlay();
+  // After exchanging the code KWH sometimes redirects on to /cart (seen
+  // live: /checkout?code=… → /cart, cart intact). The user is signed in by
+  // then, so reopen checkout rather than waiting on a form that is not there.
+  // The redirect can also land late, after a first reopen (seen live), so
+  // "ready" is the signed-in checkout itself — "<email> Log out" showing —
+  // not just the URL.
+  const signedIn = page.getByText('Log out', { exact: true });
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const onCheckout = new URL(page.url()).pathname.startsWith('/checkout');
+    if (onCheckout && (await signedIn.waitFor({ state: 'visible', timeout: 10_000 }).then(() => true, () => false))) break;
+    log(`  → after login we are on ${page.url().slice(0, 80)} without the signed-in checkout — reopening /checkout (${attempt}/3)`);
+    await page.goto(new URL('/checkout', page.url()).href, { waitUntil: 'domcontentloaded' });
+    await page.waitForLoadState('networkidle', { timeout: 20_000 }).catch(() => undefined);
+    await waitForOverlay();
+  }
   log(`  → checkout ready. url=${page.url().slice(0, 100)}`);
 }

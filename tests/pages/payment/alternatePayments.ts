@@ -221,30 +221,33 @@ export async function payWithPayPal(page: Page, email: string, password: string)
   // brand-new Page rather than firing page.on('popup') on the parent.
   // Race both events so we catch either surface.
   const context = page.context();
-  const awaitNewSurface = () =>
-    Promise.race([
-      page.waitForEvent('popup', { timeout: 30_000 }).then((p) => ({ p, via: 'page.popup' as const })),
-      context.waitForEvent('page', { timeout: 30_000 }).then((p) => ({ p, via: 'context.page' as const })),
-    ]);
+  // A popup also surfaces as a context 'page' event, so that one event
+  // covers both. The SDK button can paint and take focus before its click
+  // handler is live (seen: button focused, no window, no error) — so click
+  // again if no window opens, rather than waiting 30s on a dead click.
+  const openPayPalWindow = async (click: () => Promise<void>): Promise<Page> => {
+    for (let attempt = 1; ; attempt++) {
+      const opened = context.waitForEvent('page', { timeout: 10_000 }).catch(() => null);
+      await click();
+      const win = await opened;
+      if (win) return win;
+      if (attempt === 3) throw new Error('PayPal button was clicked 3 times but no PayPal window opened');
+      console.log(`[PayPal]   · no window after click ${attempt}/3 — clicking again`);
+    }
+  };
   let popup: Page;
   if (clickBox.kind === 'iframe') {
-    const paypalFrame = page.frameLocator('iframe[title="PayPal"], iframe[src*="paypal.com"]').first();
+    // The SDK renders TWO iframes titled "PayPal": a `prerender-frame`
+    // placeholder and the live `component-frame`. Clicking the placeholder
+    // only focuses it (the button turns blue) and opens nothing, so target
+    // the live frame by its class.
+    const paypalFrame = page.frameLocator('iframe.component-frame[title="PayPal"]');
     const innerBtn = paypalFrame.locator('[role="link"], .paypal-button, [data-funding-source="paypal"]').first();
-    console.log('[PayPal] clicking inside PayPal iframe via frameLocator — waiting for popup/new-tab (30s)…');
-    const [surface] = await Promise.all([
-      awaitNewSurface(),
-      innerBtn.click({ timeout: 15_000 }),
-    ]);
-    popup = surface.p;
-    console.log(`[PayPal] ✓ new surface via ${surface.via}`);
+    console.log('[PayPal] clicking inside PayPal iframe via frameLocator — waiting for the PayPal window…');
+    popup = await openPayPalWindow(() => innerBtn.click({ timeout: 15_000 }));
   } else {
-    console.log('[PayPal] dispatching mouse.click and waiting for popup/new-tab (30s)…');
-    const [surface] = await Promise.all([
-      awaitNewSurface(),
-      page.mouse.click(clickX, clickY),
-    ]);
-    popup = surface.p;
-    console.log(`[PayPal] ✓ new surface via ${surface.via}`);
+    console.log('[PayPal] dispatching mouse.click and waiting for the PayPal window…');
+    popup = await openPayPalWindow(() => page.mouse.click(clickX, clickY));
   }
   console.log(`[PayPal] ✓ popup opened: ${popup.url()}`);
   await popup.waitForLoadState('domcontentloaded').catch(() => undefined);
@@ -418,6 +421,15 @@ export async function payWithAfterpay(page: Page, email: string, password: strin
   const confirmBtn = page.getByRole('button', {
     name: /confirm(?:\s*(?:&|and)\s*pay)?|authori[sz]e|pay now|place order/i,
   });
+  // Afterpay sometimes interposes an "Enable fingerprint or Face ID" sheet
+  // after login (seen live on 2.3) — dismiss it with "Maybe later".
+  const maybeLater = page.getByRole('button', { name: /^maybe later$/i });
+  const first = await confirmBtn.or(maybeLater).first()
+    .waitFor({ state: 'visible', timeout: 20_000 }).then(() => maybeLater.isVisible(), () => false);
+  if (first) {
+    console.log('[Afterpay]   · biometrics prompt — clicking "Maybe later"');
+    await maybeLater.click();
+  }
   await confirmBtn.waitFor({ state: 'visible', timeout: 20_000 });
   await confirmBtn.click();
   // Afterpay redirects back to KWH — wait for the URL to leave the

@@ -165,7 +165,10 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
       const b = await chromiumExtra.launch({
         headless: false,
         args: [
-          ...(isMobileProject(workerInfo.project) ? [] : ['--start-maximized']),
+          // Scale forced to 100%: with Windows display scaling (125%/150%)
+          // a maximised window is only ~1500 CSS px wide, which drops KWH
+          // into its tablet layout (mega menu hidden behind the hamburger).
+          ...(isMobileProject(workerInfo.project) ? [] : ['--start-maximized', '--force-device-scale-factor=1']),
           '--disable-blink-features=AutomationControlled',
         ],
         ignoreDefaultArgs: ['--enable-automation'],
@@ -210,7 +213,11 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
   page: async ({ sharedContext, browser, stealthBrowser }, use, testInfo) => {
     if (process.env.RECORD_VIDEO === '1') {
       const effectiveBrowser = stealthBrowser ?? browser;
-      const videoDir = path.join(testInfo.project.outputDir ?? 'test-results', 'videos');
+      // Recorded into this test's own scratch folder, then only a passing
+      // test's clips are moved to screenshots/videos/ (which, unlike
+      // test-results/, is not wiped at the start of the next run).
+      const videoDir = path.join(testInfo.outputDir, 'video');
+      const keptDir = path.join(SCREENSHOTS_DIR, 'videos');
       const contextOptions = projectContextOptions(testInfo.project);
       const context = await effectiveBrowser.newContext({
         storageState: fs.existsSync(AUTH_FILE) ? AUTH_FILE : undefined,
@@ -232,19 +239,26 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
       // after close, but we grab the Video ref now so we can call it).
       const video = testPage.video();
       await context.close();
-      if (video) {
+      // A failed test's recording is never kept — only passes are evidence.
+      if (video && testInfo.status === 'passed') {
         try {
-          const rawPath = await video.path();
+          const mainName = path.basename(await video.path());
           const testId = testInfo.title.match(/(\d+\.\d+)/)?.[1] ?? 'unknown';
           const date = new Date().toISOString().slice(0, 10);
           const safeProject = testInfo.project.name.replace(/[^a-z0-9_-]/gi, '-');
-          const newName = `${date}-${testId}-${safeProject}.webm`;
-          const newPath = path.join(path.dirname(rawPath), newName);
-          fs.renameSync(rawPath, newPath);
+          const slug = paymentSlugFromTitle(testInfo.title) ?? 'x';
+          fs.mkdirSync(keptDir, { recursive: true });
+          // One video per test: the main page only. Popups (the PayPal login
+          // window) record as separate clips and are dropped with videoDir.
+          fs.copyFileSync(
+            path.join(videoDir, mainName),
+            path.join(keptDir, `${date}-${testId}-${slug}-${safeProject}.webm`),
+          );
         } catch (err) {
-          console.warn(`[video] rename failed: ${(err as Error).message}`);
+          console.warn(`[video] save failed: ${(err as Error).message}`);
         }
       }
+      fs.rmSync(videoDir, { recursive: true, force: true });
       return;
     }
     // Default path: reuse the worker-scoped shared page.
