@@ -390,10 +390,10 @@ export async function payWithAfterpay(page: Page, email: string, password: strin
   // so we actually wait for the portal to hydrate.
   const notYou = page.getByRole('button', { name: /not you/i });
   const emailInput = page.getByRole('textbox', { name: /email/i });
-  const notYouVisible = await notYou
-    .waitFor({ state: 'visible', timeout: 10_000 })
-    .then(() => true)
-    .catch(() => false);
+  // Wait for whichever login screen renders first — the sandbox can take
+  // well over 10s under parallel load, and a fixed wait on one screen misread it.
+  await notYou.or(emailInput).first().waitFor({ state: 'visible', timeout: 30_000 });
+  const notYouVisible = await notYou.isVisible();
   if (notYouVisible) {
     console.log('[Afterpay] "Welcome back" screen detected — clicking "Not you?"');
     await notYou.click();

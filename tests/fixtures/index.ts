@@ -219,16 +219,21 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
       const videoDir = path.join(testInfo.outputDir, 'video');
       const keptDir = path.join(SCREENSHOTS_DIR, 'videos');
       const contextOptions = projectContextOptions(testInfo.project);
+      // Guest / new-user tests log out first anyway. Starting them anonymous keeps
+      // parallel runs from sharing the account's cart and from revoking the
+      // session a concurrent logged-in test is using.
+      const anonymous = /newly registered|guest/i.test(testInfo.title);
       const context = await effectiveBrowser.newContext({
-        storageState: fs.existsSync(AUTH_FILE) ? AUTH_FILE : undefined,
+        storageState: !anonymous && fs.existsSync(AUTH_FILE) ? AUTH_FILE : undefined,
         ...contextOptions,
         recordVideo: {
           dir: videoDir,
           // Playwright's default recording resolution is very small
           // (~800px wide) and gets upscaled during playback → blurry.
-          // Record at the project's own viewport so desktop stays 1080p
-          // and mobile isn't stretched into a 1920-wide letterbox.
-          size: contextOptions.viewport ?? { width: 1920, height: 1080 },
+          // Mobile records at its own viewport; desktop at 480p so clips stay
+          // under the ~7 MB Drive upload limit (720p clips did not fit).
+          // Mobile is not stretched into a wide letterbox.
+          size: contextOptions.viewport ?? { width: 854, height: 480 },
         },
       });
       await context.addInitScript(CURSOR_OVERLAY_SCRIPT);
