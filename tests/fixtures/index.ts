@@ -141,6 +141,29 @@ function isMobileProject(project: FullProject): boolean {
   return project.use.isMobile === true;
 }
 
+const FOLDER_SLUG: Record<string, string> = { gpay: 'gp', applepay: 'apay', 'credit-card': 'cc', paypal: 'pp', afterpay: 'ap' };
+
+// The spec's payment folder names the method under test; titles like
+// "PayPal fails → retry with Credit Card" mention two and would collide.
+function paymentSlugFor(file: string, title: string): string | null {
+  const folder = /payments[\\/]([a-z-]+)[\\/]/i.exec(file)?.[1]?.toLowerCase();
+  return (folder && FOLDER_SLUG[folder]) || paymentSlugFromTitle(title);
+}
+
+type SavedState = { cookies: { domain: string }[]; origins?: { origin: string }[] };
+
+// Signed-out tests still need Google signed in for the Google Pay sheet, but
+// not the store session or its cart: keep only Google's cookies and storage.
+function googleOnlyState(): SavedState | undefined {
+  if (!fs.existsSync(AUTH_FILE)) return undefined;
+  const saved = JSON.parse(fs.readFileSync(AUTH_FILE, 'utf8')) as SavedState;
+  const isGoogle = (host: string) => /(^|\.)(google\.[a-z.]+|youtube\.com)$/i.test(host.replace(/^\./, ''));
+  return {
+    cookies: saved.cookies.filter((c) => isGoogle(c.domain)),
+    origins: (saved.origins ?? []).filter((o) => isGoogle(new URL(o.origin).hostname)),
+  };
+}
+
 function paymentSlugFromTitle(title: string): string | null {
   if (/google pay/i.test(title)) return 'gp';
   if (/apple pay/i.test(title)) return 'apay';
@@ -211,6 +234,10 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
   //   finalized and the resulting `.webm` renamed to include the date
   //   and test id.
   page: async ({ sharedContext, browser, stealthBrowser }, use, testInfo) => {
+    // Only "Logged-in checkout" tests need the saved session. Every other test
+    // (guest, new-user, sections 6–8) starts signed out in its own context: the
+    // saved session carries a cart, and sharing it made tests buy stale items.
+    const signedIn = /logged-in/i.test(testInfo.title);
     if (process.env.RECORD_VIDEO === '1') {
       const effectiveBrowser = stealthBrowser ?? browser;
       // Recorded into this test's own scratch folder, then only a passing
@@ -219,12 +246,8 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
       const videoDir = path.join(testInfo.outputDir, 'video');
       const keptDir = path.join(SCREENSHOTS_DIR, 'videos');
       const contextOptions = projectContextOptions(testInfo.project);
-      // Guest / new-user tests log out first anyway. Starting them anonymous keeps
-      // parallel runs from sharing the account's cart and from revoking the
-      // session a concurrent logged-in test is using.
-      const anonymous = /newly registered|guest/i.test(testInfo.title);
       const context = await effectiveBrowser.newContext({
-        storageState: !anonymous && fs.existsSync(AUTH_FILE) ? AUTH_FILE : undefined,
+        storageState: signedIn && fs.existsSync(AUTH_FILE) ? AUTH_FILE : (googleOnlyState() as never),
         ...contextOptions,
         recordVideo: {
           dir: videoDir,
@@ -238,6 +261,7 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
       });
       await context.addInitScript(CURSOR_OVERLAY_SCRIPT);
       const testPage = await context.newPage();
+      await testPage.bringToFront(); // Google Pay won't open from a background tab
       await OrderConfirmationPage.markStartingPoint(testPage);
       await use(testPage);
       // Read the raw video path BEFORE closing (path() only resolves
@@ -251,7 +275,7 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
           const testId = testInfo.title.match(/(\d+\.\d+)/)?.[1] ?? 'unknown';
           const date = new Date().toISOString().slice(0, 10);
           const safeProject = testInfo.project.name.replace(/[^a-z0-9_-]/gi, '-');
-          const slug = paymentSlugFromTitle(testInfo.title) ?? 'x';
+          const slug = paymentSlugFor(testInfo.file, testInfo.title) ?? 'x';
           fs.mkdirSync(keptDir, { recursive: true });
           // One video per test: the main page only. Popups (the PayPal login
           // window) record as separate clips and are dropped with videoDir.
@@ -266,7 +290,22 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
       fs.rmSync(videoDir, { recursive: true, force: true });
       return;
     }
-    // Default path: reuse the worker-scoped shared page.
+    if (!signedIn) {
+      const context = await (stealthBrowser ?? browser).newContext({
+        storageState: googleOnlyState() as never,
+        ...projectContextOptions(testInfo.project),
+      });
+      await context.addInitScript(CURSOR_OVERLAY_SCRIPT);
+      const freshPage = await context.newPage();
+      // Google Pay's sheet refuses to open from a background tab ("Cannot show
+      // PaymentRequest UI in … a background tab"), so this window must be in front.
+      await freshPage.bringToFront();
+      await OrderConfirmationPage.markStartingPoint(freshPage);
+      await use(freshPage);
+      await context.close();
+      return;
+    }
+    // Default path for logged-in tests: reuse the worker-scoped shared page.
     const existing = sharedContext.pages();
     const page = existing[0] ?? (await sharedContext.newPage());
     // The page is shared across tests, so it may still be showing the previous

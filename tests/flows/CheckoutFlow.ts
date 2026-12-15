@@ -15,7 +15,8 @@ import {
   existingGuestEmail,
 } from '../fixtures/testData';
 import { TEST_CARDS } from '../utils/testCards';
-import { selectCncStoreWithProductRetry } from './cncRetry';
+import { selectCncStoreAndContinue } from './cncRetry';
+import { trackCheckoutSaves } from '../pages/checkout/checkoutSaves';
 
 export interface CheckoutFlowConfig {
   userType: UserType;
@@ -106,7 +107,9 @@ export class CheckoutFlow {
     // A Click & Collect order needs every line item in stock at one store, so
     // it must not inherit an earlier run's leftovers — a polluted cart makes
     // the store scan legitimately find zero in-stock stores.
-    if (config.shipping === 'cnc') {
+    // Same for a signed-in cart that must land in a total range (Afterpay
+    // $100–$1,000): a failed run's leftovers pushed it to $1,487 (seen live on 2.1).
+    if (config.shipping === 'cnc' || (config.userType === 'logged-in' && config.minCartTotalAud !== undefined)) {
       await this.cart.clearCart();
     }
     if (config.minCartTotalAud !== undefined) {
@@ -192,8 +195,7 @@ export class CheckoutFlow {
       await this.checkout.fillCncPickupContact(buyer);
       await this.checkout.fillCncBillingContact(buyer);
       await this.checkout.pickCncBillingAddress(config.region);
-      await selectCncStoreWithProductRetry(this, config, buyer);
-      await this.checkout.continueToPayment('cnc');
+      await selectCncStoreAndContinue(this, config, buyer);
       // CNC is exposed to the same false pass as Express: if the conflict
       // resolver lands on "Ship all items instead", the order silently
       // becomes a delivery order. Cross-check the committed method here
@@ -202,6 +204,8 @@ export class CheckoutFlow {
       return;
     }
 
+    const saves = trackCheckoutSaves(this.page);
+    await this.checkout.ensureShipTab();
     if (!opts.hasSavedAddress) {
       await this.checkout.fillContactAndName(buyer);
       await this.checkout.pickAddress(config.region);
@@ -211,7 +215,14 @@ export class CheckoutFlow {
     } else {
       await this.checkout.ensureBillingSameAsShipping();
     }
+    // The address save resets shipping to Standard; let it land before choosing,
+    // then choose again (a no-op when it stuck) once the choice has been saved.
+    await saves.settled();
     await this.checkout.selectShippingMethod(config.shipping);
+    await saves.settled();
+    await this.checkout.selectShippingMethod(config.shipping);
+    await saves.settled();
+    saves.stop();
     await this.checkout.continueToPayment(config.shipping);
     // Last line of defence. The payment step echoes the rate the checkout
     // actually committed; section 2 was completing Express orders on
@@ -232,7 +243,20 @@ export class CheckoutFlow {
     // Summary throughout step 2. Gift cards still apply at step 3 —
     // KWH puts the gift-card input on the payment step, not the summary.
     if (config.giftCard) {
-      await this.payment.applyGiftCard(config.giftCard.number, config.giftCard.pin);
+      // The number may list several comma-separated codes. Most sheet cards are
+      // already spent, so try each on this same payment page until one applies.
+      const codes = config.giftCard.number.split(',').map((c) => c.trim()).filter(Boolean);
+      let applied: string | undefined;
+      for (const code of codes) {
+        await this.payment.applyGiftCard(code, config.giftCard.pin).catch(() => undefined);
+        if (await this.payment.expectGiftCardApplied().then(() => true, () => false)) {
+          applied = code;
+          break;
+        }
+        console.log(`[CheckoutFlow] gift card ${code} not accepted — trying the next one`);
+      }
+      if (!applied) throw new Error(`None of the ${codes.length} gift cards applied: ${codes.join(', ')}`);
+      console.log(`[CheckoutFlow] ✓ gift card ${applied} applied`);
     }
     await this.payment.selectMethod(config.payment);
   }

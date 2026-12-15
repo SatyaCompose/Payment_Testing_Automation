@@ -1,10 +1,11 @@
-import { Page } from '@playwright/test';
+import { Page, TestInfo, expect } from '@playwright/test';
 import { BasePage } from './BasePage';
 import type { PaymentMethod } from '../fixtures/testData';
 import { applyPromoCode, applyGiftCard } from './payment/promoAndGiftCard';
 import { selectMethod, expectPaymentError } from './payment/methodSelector';
 import { fillCreditCard, submitCreditCard, CardDetails } from './payment/cybersourceCard';
 import { payWithPayPal, payWithAfterpay, payWithGooglePay } from './payment/alternatePayments';
+import { blockFirstDispatchOrder, expectPaymentDeclined, captureDispatchBlockedScreenshot } from './payment/dispatchOrder';
 
 export type { CardDetails };
 
@@ -30,6 +31,15 @@ export class PaymentPage extends BasePage {
 
   async applyGiftCard(cardNumber: string, pin?: string): Promise<void> {
     await applyGiftCard(this.page, cardNumber, pin);
+  }
+
+  /**
+   * Success reads "Gift card ending in XXXX applied: Remaining balance…". The
+   * frozen applyGiftCard check also accepts "Giftcard balance is $0.0" (an empty
+   * card), which let a test pay the whole cart with another method.
+   */
+  async expectGiftCardApplied(): Promise<void> {
+    await expect(this.page.getByText(/gift\s*card\s*ending\s*in\s*\w+\s*applied/i)).toBeVisible({ timeout: 12_000 });
   }
 
   // ---------- Method selector ----------
@@ -59,6 +69,19 @@ export class PaymentPage extends BasePage {
   // ---------- Google Pay (iframe from pay.google.com) ----------
   async payWithGooglePay(): Promise<void> {
     await payWithGooglePay(this.page);
+  }
+
+  // ---------- Dispatch Order failure (site reverses the payment) ----------
+  async blockFirstDispatchOrder(): ReturnType<typeof blockFirstDispatchOrder> {
+    return blockFirstDispatchOrder(this.page);
+  }
+
+  async expectPaymentDeclined(): Promise<void> {
+    await expectPaymentDeclined(this.page);
+  }
+
+  async captureDispatchBlockedScreenshot(testId: string, testInfo: TestInfo): Promise<string> {
+    return captureDispatchBlockedScreenshot(this.page, testId, testInfo);
   }
 
   // ---------- Errors ----------

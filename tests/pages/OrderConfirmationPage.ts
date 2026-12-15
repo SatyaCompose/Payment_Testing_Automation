@@ -293,8 +293,8 @@ export class OrderConfirmationPage extends BasePage {
     // networkidle beyond ~8s usually means we're waiting on analytics /
     // tracking pixels, not order-confirmation content.
     await this.page.waitForLoadState('networkidle', { timeout: 8_000 }).catch(() => undefined);
-    await this.page
-      .waitForFunction(
+    const detailsRendered = () =>
+      this.page.waitForFunction(
         () => {
           const text = document.body.innerText || '';
           // Look for a card-brand mention near "Payment method" AND a
@@ -308,8 +308,13 @@ export class OrderConfirmationPage extends BasePage {
         },
         undefined,
         { timeout: 20_000, polling: 500 },
-      )
-      .catch(() => undefined);
+      );
+    // The page sometimes stays on its empty shell (seen live on logged-in CC
+    // 2.1 and 4.1): reload once, then fail rather than archive a blank receipt.
+    await detailsRendered().catch(async () => {
+      await this.page.reload();
+      await detailsRendered();
+    });
     // Small buffer for any fade-in / late layout shift.
     await this.page.waitForTimeout(500);
 

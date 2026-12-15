@@ -17,6 +17,8 @@ import {
 } from './checkout/billingSection';
 import {
   selectShippingMethod,
+  ensureShipTab,
+  pickedStoreIsOutOfStock,
   selectFirstInStockCncStore,
   continueToPayment,
   verifyCommittedShippingMethod,
@@ -112,6 +114,14 @@ export class CheckoutPage extends BasePage {
 
   async selectClickAndCollectTab(): Promise<void> {
     await selectClickAndCollectTab(this.page, this.logMsg);
+  }
+
+  async ensureShipTab(): Promise<void> {
+    await ensureShipTab(this.page, this.logMsg);
+  }
+
+  async pickedStoreIsOutOfStock(): Promise<boolean> {
+    return pickedStoreIsOutOfStock(this.page);
   }
 
   async selectFirstInStockCncStore(): Promise<string> {

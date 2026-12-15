@@ -1,4 +1,4 @@
-import { test } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
 import type { Logger } from './loginPromptFlow';
 import {
@@ -29,6 +29,20 @@ const DRAWER_TRIGGER_PATTERNS: RegExp[] = [
   /^choose (a )?store$/i,
   /^show more$/i,
 ];
+
+/** True when checkout has rejected the picked store as out of stock (the banner only renders after Continue). */
+export async function pickedStoreIsOutOfStock(page: Page): Promise<boolean> {
+  return page.getByText(STOCK_WARNING_RE).filter({ visible: true }).first().isVisible();
+}
+
+/** A signed-in account reopens checkout on the delivery mode it used last; switch back to Ship for delivery runs. */
+export async function ensureShipTab(page: Page, log: Logger): Promise<void> {
+  const ship = page.getByRole('checkbox', { name: /^ship\b/i }).first();
+  if (!(await ship.count()) || (await ship.isChecked())) return;
+  log('step 2 · checkout opened on Click & Collect — switching to Ship');
+  await page.locator('label').filter({ has: ship }).first().click();
+  await expect(ship).toBeChecked({ timeout: 10_000 });
+}
 
 export async function selectClickAndCollectTab(page: Page, log: Logger): Promise<void> {
   log('step 2 · switching to Click & Collect tab');

@@ -634,7 +634,7 @@ async function resolveShippingConflictIfPresent(
  * We look for a store radio / "Select" button, skipping any container
  * explicitly marked "out of stock".
  */
-export { selectFirstInStockCncStore } from './cncStore';
+export { ensureShipTab, pickedStoreIsOutOfStock, selectFirstInStockCncStore } from './cncStore';
 
 export async function continueToPayment(
   page: Page,

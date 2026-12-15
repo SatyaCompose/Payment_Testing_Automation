@@ -18,6 +18,9 @@ interface Row {
  * `GIFT_CARD_NUMBER` env var so tests still have an escape hatch.
  */
 export async function getFirstAvailableGiftCard(): Promise<string> {
+  // An explicitly chosen card wins: the sheet's Status column lags behind real
+  // usage, so its "first unused" row can be a spent card.
+  if (process.env.GIFT_CARD_NUMBER) return process.env.GIFT_CARD_NUMBER;
   const sheetId = process.env.GIFT_CARD_SHEET_ID ?? DEFAULT_SHEET_ID;
   const gid = process.env.GIFT_CARD_SHEET_GID ?? DEFAULT_SHEET_GID;
   const url = `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv&gid=${gid}`;

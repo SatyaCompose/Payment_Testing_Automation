@@ -424,14 +424,14 @@ export async function payWithAfterpay(page: Page, email: string, password: strin
   // Afterpay sometimes interposes an "Enable fingerprint or Face ID" sheet
   // after login (seen live on 2.3) — dismiss it with "Maybe later".
   const maybeLater = page.getByRole('button', { name: /^maybe later$/i });
-  const first = await confirmBtn.or(maybeLater).first()
-    .waitFor({ state: 'visible', timeout: 20_000 }).then(() => maybeLater.isVisible(), () => false);
-  if (first) {
+  // It can appear after the confirm button does, so a one-off check misses it:
+  // the handler dismisses it whenever it shows up while the click is retrying.
+  await page.addLocatorHandler(maybeLater, async () => {
     console.log('[Afterpay]   · biometrics prompt — clicking "Maybe later"');
     await maybeLater.click();
-  }
-  await confirmBtn.waitFor({ state: 'visible', timeout: 20_000 });
-  await confirmBtn.click();
+  });
+  await confirmBtn.click({ timeout: 40_000 });
+  await page.removeLocatorHandler(maybeLater);
   // Afterpay redirects back to KWH — wait for the URL to leave the
   // afterpay domain so downstream assertions see the confirmation page.
   await page.waitForURL(/kitchenwarehouse/i, { timeout: 60_000 }).catch(() => undefined);
