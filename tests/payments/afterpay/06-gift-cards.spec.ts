@@ -14,6 +14,7 @@ test.describe('AP · Discounts', () => {
       region: 'AU',
       payment: 'afterpay',
       promoCode: process.env.PROMO_CODE,
+      minCartTotalAud: 130, // stays above Afterpay's $100 minimum after the discount
       testId: '6.1-ap-promo-code',
       testInfo,
     });

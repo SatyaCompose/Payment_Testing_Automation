@@ -1,4 +1,4 @@
-import { Page } from '@playwright/test';
+import { expect, Page } from '@playwright/test';
 import { clearGpayOverlayIfIntercepting } from './overlay';
 
 // ---------- PayPal (new tab / popup) ----------
@@ -424,14 +424,17 @@ export async function payWithAfterpay(page: Page, email: string, password: strin
   // Afterpay sometimes interposes an "Enable fingerprint or Face ID" sheet
   // after login (seen live on 2.3) — dismiss it with "Maybe later".
   const maybeLater = page.getByRole('button', { name: /^maybe later$/i });
-  // It can appear after the confirm button does, so a one-off check misses it:
-  // the handler dismisses it whenever it shows up while the click is retrying.
-  await page.addLocatorHandler(maybeLater, async () => {
-    console.log('[Afterpay]   · biometrics prompt — clicking "Maybe later"');
-    await maybeLater.click();
-  });
-  await confirmBtn.click({ timeout: 40_000 });
-  await page.removeLocatorHandler(maybeLater);
+  // It can appear before or after the confirm button, and hides that button from
+  // role lookups while open, so check for it again on every attempt.
+  await expect(async () => {
+    // A click can go through and still time out; never click again after it has.
+    if (/kitchenwarehouse/i.test(new URL(page.url()).host)) return;
+    if (await maybeLater.isVisible()) {
+      console.log('[Afterpay]   · biometrics prompt — clicking "Maybe later"');
+      await maybeLater.click({ timeout: 5_000 });
+    }
+    await confirmBtn.click({ timeout: 5_000 });
+  }).toPass({ timeout: 40_000 });
   // Afterpay redirects back to KWH — wait for the URL to leave the
   // afterpay domain so downstream assertions see the confirmation page.
   await page.waitForURL(/kitchenwarehouse/i, { timeout: 60_000 }).catch(() => undefined);

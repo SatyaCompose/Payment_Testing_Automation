@@ -293,28 +293,24 @@ export class OrderConfirmationPage extends BasePage {
     // networkidle beyond ~8s usually means we're waiting on analytics /
     // tracking pixels, not order-confirmation content.
     await this.page.waitForLoadState('networkidle', { timeout: 8_000 }).catch(() => undefined);
-    const detailsRendered = () =>
-      this.page.waitForFunction(
-        () => {
-          const text = document.body.innerText || '';
-          // Look for a card-brand mention near "Payment method" AND a
-          // populated shipping-address block (>1 char after the label,
-          // not just a stray comma).
-          const paymentMatch = text.match(/Payment method[\s\S]{1,120}/i)?.[0] ?? '';
-          const shippingMatch = text.match(/Shipping address\s*\n([\s\S]{0,200})/i)?.[1] ?? '';
-          const paymentHasBrand = /master ?card|visa|amex|american express|paypal|afterpay|apple ?pay|google ?pay/i.test(paymentMatch);
-          const shippingHasAddress = shippingMatch.replace(/[,\s]/g, '').length > 3;
-          return paymentHasBrand && shippingHasAddress;
-        },
-        undefined,
-        { timeout: 20_000, polling: 500 },
-      );
-    // The page sometimes stays on its empty shell (seen live on logged-in CC
-    // 2.1 and 4.1): reload once, then fail rather than archive a blank receipt.
-    await detailsRendered().catch(async () => {
-      await this.page.reload();
-      await detailsRendered();
-    });
+    // Fails rather than archiving a blank receipt (the page sometimes stays on
+    // its empty shell). Never reload here: the confirmation is shown only once,
+    // and a reload turns it into an empty cart.
+    await this.page.waitForFunction(
+      () => {
+        const text = document.body.innerText || '';
+        // Look for a card-brand mention near "Payment method" AND a
+        // populated address block (>1 char after the label, not just a
+        // stray comma). Click & Collect shows the store instead.
+        const paymentMatch = text.match(/Payment method[\s\S]{1,120}/i)?.[0] ?? '';
+        const shippingMatch = text.match(/(?:Shipping address|In-store collection at)\s*\n([\s\S]{0,200})/i)?.[1] ?? '';
+        const paymentHasBrand = /master ?card|visa|amex|american express|paypal|afterpay|apple ?pay|google ?pay/i.test(paymentMatch);
+        const shippingHasAddress = shippingMatch.replace(/[,\s]/g, '').length > 3;
+        return paymentHasBrand && shippingHasAddress;
+      },
+      undefined,
+      { timeout: 40_000, polling: 500 },
+    );
     // Small buffer for any fade-in / late layout shift.
     await this.page.waitForTimeout(500);
 

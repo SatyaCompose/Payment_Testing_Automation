@@ -42,6 +42,7 @@ test.describe('AP · Riskified · Dispatch Order failure & retry', () => {
       shipping: 'standard',
       region: 'AU',
       payment: 'afterpay',
+      minCartTotalAud: 100, // Afterpay only accepts orders of $100 or more
     };
 
     await flow.arriveAtPayment(config);
