@@ -19,5 +19,64 @@
       "Bash(rm -rf *)",
       "Bash(git push --force*)"
     ]
+  },
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "SUMMONAIKIT_HOOK_TARGET=claude SUMMONAIKIT_HOOK_PHASE=prompt bash -c 'h=\"${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks/summonaikit-harness.sh\"; [ -f \"$h\" ] || exit 0; exec bash \"$h\"'",
+            "timeout": 30,
+            "statusMessage": "Preparing SummonAI Kit harness"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash|Edit|Write|apply_patch|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "SUMMONAIKIT_HOOK_TARGET=claude SUMMONAIKIT_HOOK_PHASE=tool bash -c 'h=\"${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks/summonaikit-harness.sh\"; [ -f \"$h\" ] || exit 0; exec bash \"$h\"'",
+            "timeout": 30,
+            "statusMessage": "Working"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "SUMMONAIKIT_HOOK_TARGET=claude SUMMONAIKIT_HOOK_PHASE=stop bash -c 'h=\"${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks/summonaikit-harness.sh\"; [ -f \"$h\" ] || exit 0; exec bash \"$h\"'",
+            "timeout": 30,
+            "statusMessage": "Checking SummonAI Kit gates"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "SUMMONAIKIT_BUSINESS_REVIEW=1 bash -c 'h=\"${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks/summonaikit-business-review.py\"; if [ ! -f \"$h\" ] || ! command -v python3 >/dev/null 2>&1; then echo \"Business completion check unavailable: Python 3 or review script missing. Use the manual review record.\" >&2; exit 0; fi; exec python3 \"$h\" --hook'",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "SUMMONAIKIT_BUSINESS_REVIEW=1 bash -c 'h=\"${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks/summonaikit-business-review.py\"; if [ ! -f \"$h\" ] || ! command -v python3 >/dev/null 2>&1; then echo \"Business completion check unavailable: Python 3 or review script missing. Use the manual review record.\" >&2; exit 0; fi; exec python3 \"$h\" --hook'",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
   }
 }
