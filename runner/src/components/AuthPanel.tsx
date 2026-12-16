@@ -1,78 +1,106 @@
-import type { AuthState } from '../types';
+import { useState, type FormEvent } from 'react';
+import type { Account } from '../types';
 
 interface Props {
-  auth: AuthState;
-  onSignIn: () => Promise<void>;
-  onCancel: () => Promise<void>;
+  account: Account | null;
+  disabled: boolean;
+  onSignIn: (email?: string) => void;
+  onCode: (code: string) => void;
+  onCancel: () => void;
 }
 
-export function AuthPanel({ auth, onSignIn, onCancel }: Props) {
-  const signedIn = auth.status === 'signed-in';
-  const signingIn = auth.status === 'signing-in';
+export function AuthPanel({ account, disabled, onSignIn, onCode, onCancel }: Props) {
+  const [open, setOpen] = useState(false);
+  const [email, setEmail] = useState('');
+  const [code, setCode] = useState('');
+  if (!account) return <p className="text-sm text-muted">Checking the store account…</p>;
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (account.awaitingCode) {
+      onCode(code);
+      setCode('');
+    } else {
+      onSignIn(email.trim());
+      setOpen(false);
+    }
+  };
+
+  if (account.running) {
+    return (
+      <form onSubmit={submit} className="space-y-3">
+        <h2 className="font-display text-lg font-extrabold">Signing in</h2>
+        {account.awaitingCode ? (
+          <label className="block space-y-1.5 text-sm font-semibold">
+            Code from the email
+            <input
+              className="field text-lg tracking-[0.3em]"
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              autoComplete="one-time-code"
+              inputMode="numeric"
+              autoFocus
+              required
+            />
+          </label>
+        ) : (
+          <p className="break-words text-sm text-muted" role="status">
+            {account.progress[account.progress.length - 1] ?? 'Opening the sign-in window on the test machine…'}
+          </p>
+        )}
+        <div className="flex gap-2">
+          {account.awaitingCode && <button className="btn-dark flex-1">Sign in</button>}
+          <button type="button" className="btn-line" onClick={onCancel}>
+            Cancel
+          </button>
+        </div>
+      </form>
+    );
+  }
 
   return (
-    <div className="rounded-2xl border border-slate-800 bg-panel p-4">
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <div className="flex flex-col leading-tight">
-          <span className="text-xs uppercase tracking-widest text-slate-500">Browser session</span>
-          <span className="text-sm font-semibold text-slate-200">
-            {signedIn && <span className="text-success">✓ Signed in</span>}
-            {signingIn && <span className="text-accent">● Signing in…</span>}
-            {auth.status === 'signed-out' && <span className="text-warn">Not signed in</span>}
-            {auth.status === 'error' && <span className="text-danger">Sign-in failed</span>}
-            {auth.status === 'unknown' && <span className="text-slate-400">Checking…</span>}
-          </span>
-          {signedIn && auth.since && (
-            <span className="text-[10px] text-slate-500">
-              Saved {new Date(auth.since).toLocaleString()}
-            </span>
-          )}
+    <div className="space-y-3">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="font-display text-lg font-extrabold">Store account</h2>
+          <p className="truncate text-sm">{account.signedIn ? (account.email ?? 'Signed in') : 'Not signed in'}</p>
         </div>
-        {!signingIn ? (
-          <button
-            onClick={onSignIn}
-            className={`rounded-full px-4 py-2 text-sm font-semibold shadow-lg transition active:scale-95 ${
-              signedIn
-                ? 'border border-slate-600 text-slate-200 hover:bg-slate-800'
-                : 'bg-accent text-slate-950 hover:brightness-110'
-            }`}
-          >
-            {signedIn ? 'Re-sign in' : 'Sign in to browser'}
-          </button>
-        ) : (
-          <button
-            onClick={onCancel}
-            className="rounded-full border border-danger px-4 py-2 text-sm font-semibold text-danger hover:bg-danger/10"
-          >
-            Cancel
+        {account.signedIn && (
+          <button className="link shrink-0 pt-1 text-sm disabled:opacity-40" onClick={() => {
+              setEmail(account.email ?? '');
+              setOpen(!open);
+            }} disabled={disabled}>
+            {open ? 'Cancel' : account.expired ? 'Sign in again' : 'Change'}
           </button>
         )}
       </div>
-
-      {signingIn && (
-        <div className="rounded-xl border border-slate-800 bg-black/40 p-2 font-mono text-[11px] leading-tight text-slate-300">
-          {auth.progress.length === 0 && (
-            <div className="text-slate-500">Opening Chrome window…</div>
-          )}
-          {auth.progress.map((line, i) => (
-            <div key={i} className="whitespace-pre-wrap">
-              {line}
-            </div>
-          ))}
-        </div>
-      )}
-
-      {auth.status === 'error' && auth.error && (
-        <div className="rounded-xl border border-danger/40 bg-danger/10 p-2 text-xs text-danger">
-          {auth.error}
-        </div>
-      )}
-
-      {!signingIn && auth.status !== 'signed-in' && (
-        <p className="mt-1 text-[11px] leading-tight text-slate-500">
-          Click above to open a real Chrome window. Sign in to Google, then to KWH.
-          Close the window when done — the session is saved automatically.
+      {account.expired && (
+        <p className="border-l-4 border-brand bg-white px-3 py-2 text-sm">
+          This sign-in has expired; the store ends it after a day. Sign in again before running logged-in tests.
         </p>
+      )}
+      {account.isGuestAccount && (
+        <p className="border-l-4 border-brand bg-white px-3 py-2 text-sm">
+          This is the address the guest tests use. Sign in with a different account before running logged-in tests.
+        </p>
+      )}
+      {(open || !account.signedIn) && (
+        <form onSubmit={submit} className="space-y-3">
+          <label className="block space-y-1.5 text-sm font-semibold">
+            Email address
+            <input className="field" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required />
+          </label>
+          <button className="btn-dark w-full" disabled={disabled}>
+            Email me a code
+          </button>
+          <p className="text-sm text-muted">
+            For Google Pay,{' '}
+            <button type="button" className="link text-ink" onClick={() => onSignIn()} disabled={disabled}>
+              sign in with Google
+            </button>{' '}
+            at the test machine instead.
+          </p>
+        </form>
       )}
     </div>
   );

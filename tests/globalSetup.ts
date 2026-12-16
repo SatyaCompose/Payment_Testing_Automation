@@ -23,7 +23,7 @@ async function globalSetup(): Promise<void> {
       '\n\nNo saved auth session at tests/.auth/user.json.\n' +
       'Sign in first:\n' +
       '  • CLI:  npm run auth:setup\n' +
-      '  • UI:   click "Sign in to browser" in the runner (http://localhost:5173)\n\n' +
+      '  • UI:   use "Store account" in the dashboard\n\n' +
       'A real Chrome window opens — use "Continue with Google". The script saves\n' +
       'the session and closes the window itself once you are signed in, and every\n' +
       'subsequent test run reuses it.\n',
@@ -34,7 +34,7 @@ async function globalSetup(): Promise<void> {
       '\n\nThe saved session at tests/.auth/user.json is a GUEST session, not a\n' +
       'signed-in one — the last sign-in attempt did not actually complete before\n' +
       'the browser closed.\n\n' +
-      'Re-run sign-in: click "Sign in to browser" in the runner UI (or run\n' +
+      'Re-run sign-in: use "Store account" in the dashboard (or run\n' +
       '`npm run auth:setup`), and wait for the on-screen confirmation that you\n' +
       'are signed in to KWH before closing the window.\n',
     );

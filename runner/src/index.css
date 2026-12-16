@@ -2,11 +2,46 @@
 @tailwind components;
 @tailwind utilities;
 
-html,
-body,
-#root {
-  height: 100%;
-  background: #020617;
-  color: #e2e8f0;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Inter', system-ui, sans-serif;
+@layer base {
+  body {
+    @apply bg-white font-sans text-ink antialiased;
+  }
+  :focus-visible {
+    @apply outline outline-2 outline-offset-2 outline-berry;
+  }
+  input[type='checkbox'] {
+    @apply h-4 w-4 shrink-0 cursor-pointer accent-ink;
+  }
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded px-4 py-2.5 text-sm font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-40;
+  }
+  .btn-dark {
+    @apply btn bg-ink text-white enabled:hover:bg-black;
+  }
+  .btn-red {
+    @apply btn bg-brand text-white enabled:hover:bg-[#b52a21];
+  }
+  .btn-line {
+    @apply btn border-2 border-ink bg-transparent text-ink enabled:hover:bg-ink enabled:hover:text-white;
+  }
+  .link {
+    @apply font-semibold underline underline-offset-2 hover:text-brand;
+  }
+  .field {
+    @apply w-full rounded border border-ink/40 bg-white px-3 py-2.5 text-sm;
+  }
+}
+
+/* Skipped cells: hatched, so they differ from passed ones without colour. */
+.hatched {
+  background: repeating-linear-gradient(135deg, #efe8dd 0 4px, #fff 4px 8px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+  }
 }

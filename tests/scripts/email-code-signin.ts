@@ -19,6 +19,21 @@ const [email, codeFile] = process.argv.slice(2);
 const CODE_WAIT_MS = 10 * 60 * 1000;
 const LAUNCH_ARGS = ['--start-maximized', '--disable-blink-features=AutomationControlled'];
 
+/**
+ * The saved session without its store login: Google's cookies (used by Google
+ * Pay) and Cloudflare's clearance carry over, but the old account must not, or
+ * the login page is skipped and the account can never be changed.
+ */
+function signedOutState() {
+  if (!fs.existsSync(AUTH_FILE)) return undefined;
+  const saved = JSON.parse(fs.readFileSync(AUTH_FILE, 'utf-8'));
+  const isGoogle = (host: string) => /(^|\.)(google\.[a-z.]+|youtube\.com)$/i.test(host);
+  return {
+    cookies: saved.cookies.filter((c: { name: string; domain: string }) => isGoogle(c.domain) || c.name.startsWith('cf_')),
+    origins: (saved.origins ?? []).filter((o: { origin: string }) => isGoogle(new URL(o.origin).hostname)),
+  };
+}
+
 async function main() {
   if (!email || !codeFile) throw new Error('Usage: npm run auth:email -- <email> <code-file>');
   fs.rmSync(codeFile, { force: true }); // a stale code must never be typed
@@ -32,8 +47,7 @@ async function main() {
   const context = await browser.newContext({
     viewport: null, // page follows the window size
     userAgent: desktop.userAgent,
-    // Seeded so the saved Google cookies (used by Google Pay) carry over.
-    ...(fs.existsSync(AUTH_FILE) ? { storageState: AUTH_FILE } : {}),
+    storageState: signedOutState(),
   });
   const page = await context.newPage();
   try {

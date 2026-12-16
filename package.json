@@ -27,6 +27,8 @@
     "runner:dev": "npm --prefix runner run dev",
     "runner:build": "npm --prefix runner run build",
     "runner:server": "npm --prefix runner run server",
+    "runner:start": "npm --prefix runner start",
+    "runner:test": "npm --prefix runner test",
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --ext .ts",
     "format": "prettier --write ."

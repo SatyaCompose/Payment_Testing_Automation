@@ -24,6 +24,10 @@ deliverables
 runner/node_modules/
 runner/dist/
 
+# Google upload script: its project id and secret
+runner/google/.clasp.json
+runner/google/config.js
+
 # Build
 dist/
 *.tsbuildinfo

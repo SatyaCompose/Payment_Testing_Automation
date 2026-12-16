@@ -143,22 +143,21 @@ Best-guess accessible locators are in place today. **Run codegen against the rea
 - PayPal opens a popup → `page.waitForEvent('popup')`.
 - Afterpay redirects → `page.waitForURL(/afterpay|clearpay/i)`.
 
-## Runner UI (React + Express)
+## Dashboard (React + Express)
 
-`runner/` is a self-contained React dashboard that spawns the Playwright suite, streams live test events into a browser via Server-Sent Events, and exposes a Stop button that immediately kills the child process.
+`runner/` is a KWH-themed web page that starts the suite, shows live results on a coverage board, and opens each test's screenshot and recording. `runner/README.md` covers use, deployment and the code layout.
 
-Key pieces:
-- `runner/server/index.ts` — Express server on port 3001. `POST /api/start` spawns `npx playwright test` with `UI_REPORTER=1`. `POST /api/stop` sends SIGTERM (SIGKILL after 3s). `GET /events` is an SSE stream.
-- `runner/src/App.tsx` — swaps between `DesktopView` and `MobileView` based on `useIsMobile()` (viewport width + UA sniff).
-- `tests/reporters/ui-reporter.ts` — custom Playwright reporter that emits `__UI__:{json}` lines on stdout for the server to parse. Only active when `UI_REPORTER=1`; regular `npm test` runs are unaffected.
-
-Boot with:
 ```bash
 npm run runner:install   # one-time
-npm run runner:dev       # Vite on 5173 + Express on 3001
+npm run runner:start     # build + serve on http://localhost:3001
+npm run runner:dev       # live reload on http://localhost:5173
+npm run runner:test      # every test can be started, exactly once
 ```
 
-Open `http://localhost:5173`, click Start, watch the feed. Stop is sticky at the bottom on mobile and lives in the sidebar on desktop.
+Rules to keep:
+- The test list comes from `playwright test --list`. Never hardcode it in the page.
+- Logged-in tests share one account and cart, so they never run in parallel (`buildPhases`).
+- The server listens on this machine only, unless `RUNNER_PASSWORD` is set. Do not weaken that: it places orders and holds a signed-in session.
 
 ## Claude subagents
 

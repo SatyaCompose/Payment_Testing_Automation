@@ -187,6 +187,7 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
       // leaving the page letterboxed in a sea of grey.
       const b = await chromiumExtra.launch({
         headless: false,
+        slowMo: Number(process.env.RUN_SLOW_MO_MS ?? 0),
         args: [
           // Scale forced to 100%: with Windows display scaling (125%/150%)
           // a maximised window is only ~1500 CSS px wide, which drops KWH

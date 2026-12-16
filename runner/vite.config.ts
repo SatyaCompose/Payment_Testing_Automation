@@ -6,14 +6,10 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      '/api': {
-        target: 'http://localhost:3001',
-        changeOrigin: true,
-      },
-      '/events': {
-        target: 'http://localhost:3001',
-        changeOrigin: true,
-      },
+      '/api': 'http://127.0.0.1:3001',
+      '/events': 'http://127.0.0.1:3001',
+      '/evidence': 'http://127.0.0.1:3001',
+      '/failures': 'http://127.0.0.1:3001',
     },
   },
 });

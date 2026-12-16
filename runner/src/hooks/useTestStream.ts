@@ -1,272 +1,139 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AuthState, RunStatus, RunSummary, TestRecord, UiEvent } from '../types';
+import { useCallback, useEffect, useReducer, useState } from 'react';
+import { parseTest } from '../labels';
+import type { Account, CatalogTest, Evidence, Run, StartOptions, UiEvent } from '../types';
 
-export interface StartOptions {
-  headed?: boolean;
-  slowMoMs?: number;
-  project?: string;
-  /** Legacy escape hatch — raw Playwright --grep pattern. Prefer the structured fields below. */
-  grep?: string;
-  /** Payment-method folder slug: 'credit-card' | 'paypal' | 'afterpay' | 'gpay' | 'applepay'. */
-  paymentMethod?: string;
-  /** Section number 1..8. */
-  section?: number;
-  /** Sub-test id like "1.2" or "6.1". */
-  subtest?: string;
-  /**
-   * Free-form list of "N.M" ids to run together in one Playwright run
-   * (e.g. ["2.3", "3.1", "4.2"]). Overrides `section` + `subtest`.
-   */
-  subtests?: string[];
-  /** Record every test as WebM video (overrides retain-on-failure default). */
-  recordVideo?: boolean;
-  /** Concurrent Playwright workers. Undefined → server default (3 locally). */
-  workers?: number;
+const IDLE: Run = { status: 'idle', paused: false, tests: [], logs: [], uploads: {} };
+
+export function reduceRun(run: Run, ev: UiEvent): Run {
+  switch (ev.type) {
+    case 'hello': // a new connection: the server now replays the current run
+      return IDLE;
+    case 'run-start':
+      return { ...IDLE, status: 'running', startedAt: ev.timestamp, scope: ev.scope };
+    case 'test-start': {
+      const record = {
+        id: ev.id,
+        ...parseTest(ev.title, ev.file),
+        project: ev.project,
+        status: 'running' as const,
+        startedAt: ev.timestamp,
+      };
+      // A retry starts the same test again and replaces its first attempt.
+      return { ...run, tests: [...run.tests.filter((t) => t.id !== ev.id), record] };
+    }
+    case 'test-end':
+      return {
+        ...run,
+        tests: run.tests.map((t) =>
+          t.id === ev.id
+            ? { ...t, status: ev.status, durationMs: ev.durationMs, error: ev.error, failureShot: ev.failureShot }
+            : t,
+        ),
+      };
+    case 'upload':
+      return { ...run, uploads: { ...run.uploads, [ev.key]: { state: ev.state, error: ev.error } } };
+    case 'paused':
+      return { ...run, paused: ev.paused };
+    case 'run-end':
+    case 'stopped':
+      return {
+        ...run,
+        status: ev.type === 'stopped' ? 'stopped' : 'completed',
+        paused: false,
+        endedAt: ev.timestamp,
+        // A stopped process never reports the tests it was in the middle of.
+        tests: run.tests.map((t) => (t.status === 'running' ? { ...t, status: 'interrupted' } : t)),
+      };
+    case 'log':
+      return { ...run, logs: [...run.logs.slice(-499), { ts: ev.timestamp, level: ev.level, msg: ev.message }] };
+    default:
+      return run;
+  }
 }
 
-export interface UseTestStream {
-  status: RunStatus;
-  summary: RunSummary;
-  tests: TestRecord[];
-  logs: Array<{ ts: number; level: string; msg: string }>;
-  auth: AuthState;
-  paused: boolean;
-  start: (opts?: StartOptions) => Promise<void>;
-  stop: () => Promise<void>;
-  pause: () => Promise<void>;
-  resume: () => Promise<void>;
-  signIn: () => Promise<void>;
-  cancelSignIn: () => Promise<void>;
-  refreshAuth: () => Promise<void>;
+async function request<T>(url: string, body?: object): Promise<T> {
+  const res = await fetch(
+    url,
+    body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+  );
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error ?? `The server answered ${res.status}.`);
+  return data;
 }
 
-const initialAuth: AuthState = { status: 'unknown', progress: [] };
+export function useTestStream() {
+  const [run, dispatch] = useReducer(reduceRun, IDLE);
+  const [connected, setConnected] = useState(true);
+  const [account, setAccount] = useState<Account | null>(null);
+  const [catalog, setCatalog] = useState<CatalogTest[] | null>(null);
+  const [canPause, setCanPause] = useState(false);
+  const [canUpload, setCanUpload] = useState(false);
+  const [evidence, setEvidence] = useState<Evidence[]>([]);
+  const [error, setError] = useState('');
 
-const initialSummary: RunSummary = {
-  status: 'idle',
-  total: 0,
-  passed: 0,
-  failed: 0,
-  skipped: 0,
-};
-
-export function useTestStream(): UseTestStream {
-  const [summary, setSummary] = useState<RunSummary>(initialSummary);
-  const [tests, setTests] = useState<TestRecord[]>([]);
-  const [logs, setLogs] = useState<Array<{ ts: number; level: string; msg: string }>>([]);
-  const [auth, setAuth] = useState<AuthState>(initialAuth);
-  const [paused, setPaused] = useState(false);
-  const esRef = useRef<EventSource | null>(null);
-
-  const refreshAuth = useCallback(async () => {
+  /** Runs a request and shows its error, if any, to the user. */
+  const attempt = useCallback(async (work: () => Promise<unknown>) => {
     try {
-      const res = await fetch('/api/auth-status');
-      const data = await res.json();
-      setAuth((prev) => ({
-        ...prev,
-        status: data.running ? 'signing-in' : data.signedIn ? 'signed-in' : 'signed-out',
-        since: data.since,
-      }));
-    } catch {
-      setAuth((prev) => ({ ...prev, status: 'error', error: 'Cannot reach runner server' }));
+      setError('');
+      await work();
+    } catch (err) {
+      setError(err instanceof TypeError ? 'Cannot reach the dashboard server.' : (err as Error).message);
     }
   }, []);
 
-  useEffect(() => {
-    refreshAuth();
-  }, [refreshAuth]);
-
-  const reconcileWithServer = useCallback(async () => {
-    try {
-      const res = await fetch('/api/health');
-      const data = await res.json();
-      // Bidirectional sync so the UI matches the server after a browser
-      // refresh or a dropped SSE stream.
-      if (data.status === 'idle') {
-        // Server has no active run — clear any stale 'running' / 'starting'
-        // state left over from a dropped SSE.
-        setSummary((s) =>
-          s.status === 'running' || s.status === 'starting'
-            ? { ...s, status: 'stopped', endedAt: Date.now() }
-            : s,
-        );
-        setPaused(false);
-      } else if (data.status === 'running') {
-        // Server is mid-run but the UI missed the run-start event (e.g.
-        // page refresh). Adopt 'running' so Stop / Pause reappear. Totals
-        // stay 0 until fresh test-start events flow in — better a running
-        // UI without counts than a stuck idle UI.
-        setSummary((s) =>
-          s.status === 'idle' || s.status === 'stopped' || s.status === 'completed'
-            ? { ...s, status: 'running', startedAt: s.startedAt ?? Date.now() }
-            : s,
-        );
-        setPaused(Boolean(data.paused));
-      }
-    } catch {
-      // health unreachable — leave UI alone
-    }
-  }, []);
+  const refreshAccount = useCallback(() => attempt(async () => setAccount(await request('/api/auth-status'))), [attempt]);
+  const refreshEvidence = useCallback(() => attempt(async () => setEvidence(await request('/api/evidence'))), [attempt]);
 
   useEffect(() => {
     const es = new EventSource('/events');
-    esRef.current = es;
     es.onopen = () => {
-      // On (re)connect, ask the server what its actual state is. If we
-      // missed a run-end / stopped event during a disconnect, this will
-      // reset the UI so Stop/Pause don't linger on a dead run.
-      void reconcileWithServer();
+      setConnected(true);
+      void refreshAccount();
+      void attempt(async () => {
+        const data = await request<{ tests: CatalogTest[]; canPause: boolean; canUpload: boolean }>('/api/catalog');
+        setCatalog(data.tests);
+        setCanPause(data.canPause);
+        setCanUpload(data.canUpload);
+      });
     };
+    es.onerror = () => setConnected(false);
     es.onmessage = (msg) => {
-      try {
-        const ev: UiEvent = JSON.parse(msg.data);
-        apply(ev);
-      } catch {
-        // ignore malformed
-      }
-    };
-    es.onerror = () => {
-      setSummary((s) => ({ ...s, status: s.status === 'running' ? 'error' : s.status }));
+      const ev = JSON.parse(msg.data) as UiEvent;
+      dispatch(ev);
+      if (ev.type.startsWith('auth-')) void refreshAccount();
+      if (ev.type === 'auth-end' && !ev.ok) setError(ev.error ?? 'Sign-in failed.');
     };
     return () => es.close();
-  }, [reconcileWithServer]);
+  }, [attempt, refreshAccount]);
 
-  const apply = useCallback((ev: UiEvent) => {
-    switch (ev.type) {
-      case 'run-start':
-        setSummary({
-          status: 'running',
-          total: ev.totalTests,
-          passed: 0,
-          failed: 0,
-          skipped: 0,
-          startedAt: ev.timestamp,
-        });
-        setTests([]);
-        setLogs([]);
-        // Stale paused=true from a previous run/reconnect would cause
-        // the RunControls to show "Resume" instead of "Pause" during
-        // the fresh run. Clear it explicitly.
-        setPaused(false);
-        return;
-      case 'test-start':
-        setTests((prev) => [
-          ...prev,
-          {
-            id: ev.id,
-            title: ev.title,
-            file: ev.file,
-            project: ev.project,
-            status: 'running',
-            startedAt: ev.timestamp,
-          },
-        ]);
-        return;
-      case 'test-end':
-        setTests((prev) =>
-          prev.map((t) =>
-            t.id === ev.id
-              ? {
-                  ...t,
-                  status: ev.status,
-                  endedAt: ev.timestamp,
-                  durationMs: ev.durationMs,
-                  error: ev.error,
-                }
-              : t,
-          ),
-        );
-        setSummary((s) => ({
-          ...s,
-          passed: s.passed + (ev.status === 'passed' ? 1 : 0),
-          failed: s.failed + (ev.status === 'failed' || ev.status === 'timedOut' ? 1 : 0),
-          skipped: s.skipped + (ev.status === 'skipped' ? 1 : 0),
-        }));
-        return;
-      case 'run-end':
-        setSummary((s) => ({ ...s, status: 'completed', endedAt: ev.timestamp }));
-        return;
-      case 'stopped':
-        setSummary((s) => ({ ...s, status: 'stopped', endedAt: ev.timestamp }));
-        return;
-      case 'log':
-        setLogs((prev) => [
-          ...prev.slice(-499),
-          { ts: ev.timestamp, level: ev.level, msg: ev.message },
-        ]);
-        return;
-      case 'auth-start':
-        setAuth({ status: 'signing-in', progress: [] });
-        return;
-      case 'auth-progress':
-        setAuth((a) => ({ ...a, progress: [...a.progress.slice(-49), ev.message] }));
-        return;
-      case 'auth-end':
-        setAuth((a) => ({
-          ...a,
-          status: ev.ok ? 'signed-in' : 'error',
-          since: ev.ok ? new Date(ev.timestamp).toISOString() : a.since,
-          error: ev.ok ? undefined : ev.error,
-        }));
-        return;
-    }
-  }, []);
+  // New files appear when tests pass. Keyed on the count so that replaying a
+  // long run asks once, not once per test.
+  const passed = run.tests.filter((t) => t.status === 'passed').length;
+  useEffect(() => {
+    const timer = setTimeout(refreshEvidence, 300);
+    return () => clearTimeout(timer);
+  }, [passed, run.status, refreshEvidence]);
 
-  const start = useCallback(async (opts: StartOptions = {}) => {
-    setSummary({ ...initialSummary, status: 'starting' });
-    setTests([]);
-    setLogs([]);
-    setPaused(false);
-    await fetch('/api/start', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(opts),
-    });
-  }, []);
-
-  const stop = useCallback(async () => {
-    const r = await fetch('/api/stop', { method: 'POST' });
-    // 409 = server has no active run. Our UI thought one was running
-    // (probably because we missed a run-end event during a disconnect) —
-    // sync back to idle so the Stop button stops looping on a dead run.
-    if (r.status === 409) {
-      await reconcileWithServer();
-    }
-  }, [reconcileWithServer]);
-
-  const pause = useCallback(async () => {
-    const r = await fetch('/api/pause', { method: 'POST' });
-    if (r.ok) setPaused(true);
-    else if (r.status === 409) await reconcileWithServer();
-  }, [reconcileWithServer]);
-  const resume = useCallback(async () => {
-    const r = await fetch('/api/resume', { method: 'POST' });
-    if (r.ok) setPaused(false);
-    else if (r.status === 409) await reconcileWithServer();
-  }, [reconcileWithServer]);
-
-  const signIn = useCallback(async () => {
-    setAuth({ status: 'signing-in', progress: [] });
-    await fetch('/api/auth-setup', { method: 'POST' });
-  }, []);
-
-  const cancelSignIn = useCallback(async () => {
-    await fetch('/api/auth-cancel', { method: 'POST' });
-  }, []);
-
+  const post = (url: string, body: object = {}) => attempt(() => request(url, body));
   return {
-    status: summary.status,
-    summary,
-    tests,
-    logs,
-    auth,
-    paused,
-    start,
-    stop,
-    pause,
-    resume,
-    signIn,
-    cancelSignIn,
-    refreshAuth,
+    run,
+    connected,
+    account,
+    catalog,
+    canPause,
+    canUpload,
+    evidence,
+    error,
+    start: (opts: StartOptions) => post('/api/start', opts),
+    upload: (cell: { method: string; project: string; id: string }) =>
+      post('/api/upload', { methods: [cell.method], projects: [cell.project], ids: [cell.id] }),
+    stop: () => post('/api/stop'),
+    setPaused: (paused: boolean) => post(paused ? '/api/pause' : '/api/resume'),
+    signIn: (email?: string) => post('/api/auth-setup', email ? { email } : {}),
+    sendCode: async (code: string) => {
+      await post('/api/auth-code', { code });
+      await refreshAccount();
+    },
+    cancelSignIn: () => post('/api/auth-cancel'),
   };
 }

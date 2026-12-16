@@ -33,13 +33,16 @@ export default class UiReporter implements Reporter {
     const error =
       result.error?.message ??
       result.errors?.[0]?.message ??
-      undefined;
+      // Why a test was skipped, so the dashboard can say so.
+      (status === 'skipped' ? test.annotations.find((a) => a.type === 'skip')?.description : undefined);
+    const shot = result.attachments.find((a) => a.name === 'screenshot' && a.path)?.path;
     this.emit({
       type: 'test-end',
       id: test.id,
       status,
       durationMs: result.duration,
-      error,
+      error: error?.replace(/\u001b\[[\d;]*m/g, ''), // terminal colours
+      failureShot: shot && path.relative(path.resolve('test-results'), shot).split(path.sep).join('/'),
       timestamp: Date.now(),
     });
   }
@@ -77,7 +80,11 @@ export default class UiReporter implements Reporter {
   }
 
   private relFile(test: TestCase): string {
-    return path.relative(process.cwd(), test.location.file).split(path.sep).join('/');
+    // The spec file, not test.location: the matrix tests are all declared in one
+    // shared factory file, which does not say which payment method they cover.
+    let s: Suite | undefined = test.parent;
+    while (s && s.type !== 'file') s = s.parent;
+    return path.relative(process.cwd(), s?.location?.file ?? test.location.file).split(path.sep).join('/');
   }
 
   private emit(payload: unknown): void {

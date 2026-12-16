@@ -53,8 +53,7 @@ npm run codegen                # record locators against staging
 ### Runner UI (React dashboard)
 
 ```bash
-npm run runner:dev             # Vite:5173 + Express:3001 in one command
-# open http://localhost:5173 → click Start → watch live feed → Stop terminates all remaining tests
+npm run runner:start           # then open http://localhost:3001 (details: runner/README.md)
 ```
 
 Auto-detects desktop vs mobile viewport and swaps the layout. Mobile view has a sticky bottom Stop button; desktop view is a sidebar + main-feed grid. Details in `runner/README.md`.

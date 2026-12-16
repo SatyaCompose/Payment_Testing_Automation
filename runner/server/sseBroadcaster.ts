@@ -1,19 +1,15 @@
 import type express from 'express';
 
-interface Client {
-  id: number;
-  res: express.Response;
-}
+const MAX_LOGS = 500;
 
 /**
- * Multi-client Server-Sent-Events broadcaster. Any payload passed to
- * `broadcast()` is JSON-encoded and pushed to every connected client.
- * Broken pipes are silently ignored so one dead browser tab can't affect
- * the others.
+ * Multi-client Server-Sent-Events broadcaster. It keeps the current run's
+ * events and replays them to each new connection, so a page refresh, a
+ * dropped connection or a second viewer sees the whole run.
  */
 export class SseBroadcaster {
-  private readonly clients: Client[] = [];
-  private nextClientId = 1;
+  private readonly clients = new Set<express.Response>();
+  private history: { type?: string }[] = [];
 
   register(req: express.Request, res: express.Response): void {
     res.set({
@@ -23,29 +19,36 @@ export class SseBroadcaster {
       'X-Accel-Buffering': 'no',
     });
     res.flushHeaders();
-    res.write(': connected\n\n');
-    const id = this.nextClientId++;
-    this.clients.push({ id, res });
+    for (const ev of [{ type: 'hello' }, ...this.history]) res.write(frame(ev));
+    this.clients.add(res);
     const keepAlive = setInterval(() => res.write(': ping\n\n'), 20_000);
     req.on('close', () => {
       clearInterval(keepAlive);
-      const idx = this.clients.findIndex((c) => c.id === id);
-      if (idx >= 0) this.clients.splice(idx, 1);
+      this.clients.delete(res);
     });
   }
 
   broadcast(payload: unknown): void {
-    const data = `data: ${JSON.stringify(payload)}\n\n`;
-    for (const c of this.clients) {
+    this.remember(payload as { type?: string });
+    for (const res of this.clients) {
       try {
-        c.res.write(data);
+        res.write(frame(payload));
       } catch {
-        // ignore broken pipes
+        // one dead browser tab must not affect the others
       }
     }
   }
 
-  clientCount(): number {
-    return this.clients.length;
+  private remember(ev: { type?: string }): void {
+    if (ev.type?.startsWith('auth-')) return; // served by /api/auth-status
+    if (ev.type === 'run-start') this.history = [];
+    this.history.push(ev);
+    if (ev.type === 'log' && this.history.filter((e) => e.type === 'log').length > MAX_LOGS) {
+      this.history.splice(this.history.findIndex((e) => e.type === 'log'), 1);
+    }
   }
+}
+
+function frame(payload: unknown): string {
+  return `data: ${JSON.stringify(payload)}\n\n`;
 }
