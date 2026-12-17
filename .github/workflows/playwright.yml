@@ -1,4 +1,8 @@
-name: Playwright Tests
+name: Checks
+
+# Real checkouts need a store sign-in that lasts one day and an emailed code,
+# so they run from the dashboard (runner/), not here. This check covers what
+# needs no sign-in and places no orders.
 
 on:
   push:
@@ -8,18 +12,9 @@ on:
   workflow_dispatch:
 
 jobs:
-  playwright:
-    name: ${{ matrix.project }}
+  checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        project:
-          - chromium-desktop
-          - safari-desktop
-          - mobile-safari
-          - android-chrome
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -27,41 +22,21 @@ jobs:
         with:
           node-version: 20
           cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            runner/package-lock.json
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci && npm --prefix runner ci
 
-      - name: Install Playwright browsers
-        run: npx playwright install --with-deps
+      - name: Type-check tests
+        run: npm run typecheck
 
-      - name: Run Playwright tests
-        env:
-          CI: 'true'
-          STAGING_URL: ${{ secrets.STAGING_URL }}
-          TEST_USER_EMAIL: ${{ secrets.TEST_USER_EMAIL }}
-          TEST_USER_PASSWORD: ${{ secrets.TEST_USER_PASSWORD }}
-          TEST_CARD_NUMBER: ${{ secrets.TEST_CARD_NUMBER }}
-          TEST_CARD_EXPIRY_MONTH: ${{ secrets.TEST_CARD_EXPIRY_MONTH }}
-          TEST_CARD_EXPIRY_YEAR: ${{ secrets.TEST_CARD_EXPIRY_YEAR }}
-          TEST_CARD_CVV: ${{ secrets.TEST_CARD_CVV }}
-          PAYPAL_SANDBOX_EMAIL: ${{ secrets.PAYPAL_SANDBOX_EMAIL }}
-          PAYPAL_SANDBOX_PASSWORD: ${{ secrets.PAYPAL_SANDBOX_PASSWORD }}
-          AFTERPAY_SANDBOX_EMAIL: ${{ secrets.AFTERPAY_SANDBOX_EMAIL }}
-          AFTERPAY_SANDBOX_PASSWORD: ${{ secrets.AFTERPAY_SANDBOX_PASSWORD }}
-        run: npx playwright test --project=${{ matrix.project }}
+      - name: Type-check dashboard
+        run: npm --prefix runner run typecheck
 
-      - name: Upload Playwright report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-report-${{ matrix.project }}
-          path: playwright-report/
-          retention-days: 14
+      - name: Build dashboard
+        run: npm run runner:build
 
-      - name: Upload test results
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-results-${{ matrix.project }}
-          path: test-results/
-          retention-days: 14
+      - name: Dashboard tests
+        run: npm run runner:test
