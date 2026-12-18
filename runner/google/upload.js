@@ -52,23 +52,24 @@ function reply(value) {
 
 function receive(upload) {
   const props = PropertiesService.getScriptProperties();
-  // UPLOAD_SECRET comes from config.js, which is not in the repository.
+  // UPLOAD_SECRET and TARGET_* come from config.js, which is not in the repository.
   if (!UPLOAD_SECRET || upload.secret !== UPLOAD_SECRET) return { ok: false, error: 'The upload secret is wrong.' };
 
   // One at a time: two edits of the same Doc would overwrite each other.
   const lock = LockService.getScriptLock();
   lock.waitLock(120000);
   try {
-    const folder = DriveApp.getFolderById(props.getProperty('FOLDER_ID'));
+    const folder = DriveApp.getFolderById(TARGET_FOLDER_ID || props.getProperty('FOLDER_ID'));
     const blob = (f) => Utilities.newBlob(Utilities.base64Decode(f.data), f.type, f.name);
     const image = blob(upload.screenshot);
     folder.createFile(image);
     const video = upload.video ? folder.createFile(blob(upload.video)) : null;
 
-    const doc = DocumentApp.openById(props.getProperty('DOC_ID'));
-    const cell = findCell(doc, upload.name);
-    if (!cell) return { ok: false, error: 'Saved to Drive, but the Doc has no table cell named "' + upload.name + '".' };
-    fillCell(cell, upload.name, image, video && video.getUrl());
+    const doc = DocumentApp.openById(TARGET_DOC_ID || props.getProperty('DOC_ID'));
+    const named = findCell(doc, upload.name);
+    const cell = named || findRegressionCell(doc, upload.name);
+    if (!cell) return { ok: false, error: 'Saved to Drive, but the Doc has no table cell for "' + upload.name + '".' };
+    fillCell(cell, named ? upload.name : '', image, video && video.getUrl());
     doc.saveAndClose();
     return { ok: true };
   } finally {
@@ -95,10 +96,39 @@ function findCell(doc, name) {
   return search(doc.getTabs());
 }
 
+/**
+ * The client's regression Doc: one tab per payment method; under each test case
+ * 1.1–5.3, in order, a "Desktop Screenshot" table then a "Mobile Screenshot"
+ * table. Its headings have typos (two "3.1"s), so tables are found by position.
+ * The picture goes in the table's first cell.
+ */
+function findRegressionCell(doc, name) {
+  const m = /^(\d)\.(\d) (.+), (.+)$/.exec(name);
+  if (!m || +m[1] < 1 || +m[1] > 5 || +m[2] < 1 || +m[2] > 3) return null;
+  const key = (s) => s.toLowerCase().replace(/[^a-z]/g, '');
+  const tab = doc.getTabs().find((t) => key(t.getTitle()) === key(m[3]));
+  if (!tab) return null;
+  const index = ((+m[1] - 1) * 3 + (+m[2] - 1)) * 2 + (/desktop/i.test(m[4]) ? 0 : 1);
+  // getTables() also lists tables nested inside cells, so keep only the body's own.
+  const tables = tab.asDocumentTab().getBody().getTables()
+    .filter((t) => t.getParent().getType() === DocumentApp.ElementType.BODY_SECTION);
+  const table = tables[index];
+  if (!table) return null;
+  const cell = table.getCell(0, 0);
+  // Logged-in desktop tables hold small "Order Confirmation SS" / "MC SS" / sandbox tables: use the first one's empty row.
+  for (let i = 0; i < cell.getNumChildren(); i++) {
+    const child = cell.getChild(i);
+    if (child.getType() === DocumentApp.ElementType.TABLE && /^Order Confirmation/i.test(child.asTable().getCell(0, 0).getText().trim())) {
+      return child.asTable().getCell(1, 0);
+    }
+  }
+  return cell;
+}
+
 function fillCell(cell, name, image, videoUrl) {
   cell.clear(); // leaves one empty paragraph
-  cell.getChild(0).asParagraph().setText(name);
-  const picture = cell.appendImage(image);
+  const first = cell.getChild(0).asParagraph();
+  const picture = name ? (first.setText(name), cell.appendImage(image)) : first.appendInlineImage(image);
   const width = DESKTOP_WIDTH[name.split(', ')[1]] || PHONE_WIDTH;
   const scale = Math.min(width / picture.getWidth(), MAX_HEIGHT / picture.getHeight());
   const size = [picture.getWidth() * scale, picture.getHeight() * scale];
