@@ -99,7 +99,13 @@ Re-running on the same date overwrites the file. `screenshots/` is gitignored.
 
 ## Riskified (test 8.1)
 
-`page.route()` intercepts the Dispatch Order API and returns 500 on the first attempt, then releases. The URL pattern is a stubbed regex — **update to the actual URL** once observed in the network tab. Riskified beacon calls are captured via `page.on('request')` and asserted non-empty.
+The regression specs (`08-1-dispatch-block-evidence.spec.ts` per method) block the first Dispatch Order call with `page.route()`, then let the retry through.
+
+**Rule: whenever we block (or unblock, or otherwise interfere with) a request to show a failure, DevTools must be visible doing it.** Run `tests/payments/credit-card/08-1-devtools-demo.spec.ts` (`DEVTOOLS_DEMO=1 DEMO_METHOD=credit-card|paypal|afterpay FFMPEG=<ffmpeg.exe>`), one method at a time, with no one touching the window:
+- Chrome opens with DevTools docked right, on Network, filter `action`, Request conditions drawer open.
+- Blocking = ticking the rule `*://kwh-kitchenwarehouse.frontastic.io/frontastic/action/checkout/dispatchorder` in Request conditions; unblocking = unticking it. Never a hidden `page.route()` for evidence the client sees.
+- One payment attempt per step (`submitCreditCardOnce`), so there is one blocked `dispatchorder` and one reversal.
+- Saves to `screenshots/8.1-<cc|pp|ap>-dispatch-block-retry/`: `devtools-dispatch-blocked` (blocked row, Headers), `devtools-refund` (`handlePayment?method=reversal`, Preview → REFUNDED), `dispatch-blocked` (declined page), `order-confirmation`, `devtools-order-confirmation` (successful `dispatchorder`, Preview). Window shots are taken of the browser's screen area, so anything drawn over it is captured.
 
 ## Running
 

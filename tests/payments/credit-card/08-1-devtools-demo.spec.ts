@@ -57,11 +57,7 @@ const DEBUG_PORT = 9333;
  * cannot click inside DevTools itself). Returns the checkbox state, or a reason it failed.
  */
 async function setRuleTicked(want: boolean): Promise<boolean | string> {
-  try {
-    const list = (await (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json/list`)).json()) as { url: string; webSocketDebuggerUrl?: string }[];
-    const target = list.find((t) => t.url.startsWith('devtools://') && t.webSocketDebuggerUrl);
-    if (!target) return 'no DevTools window';
-    const expression = `(() => {
+  const value = await devtoolsEval(`(() => {
       const want = ${want};
       const all = [];
       const walk = (n) => { if (!n) return; all.push(n); if (n.shadowRoot) walk(n.shadowRoot); for (const c of n.children || []) walk(c); };
@@ -84,16 +80,53 @@ async function setRuleTicked(want: boolean): Promise<boolean | string> {
       }
       const row = all.find((n) => n.nodeType === 1 && n.children && n.children.length < 6 && (n.textContent || '').includes('checkout/dispatchorder') && n.querySelector);
       if (!row) return 'rule not visible';
-      // The rule's checkbox: the nearest checkbox at or above the row, looking through shadow roots.
-      let p = row;
-      for (let i = 0; i < 8 && p; i++) {
-        const sub = []; const w = (n) => { if (!n) return; sub.push(n); if (n.shadowRoot) w(n.shadowRoot); for (const c of n.children || []) w(c); }; w(p);
-        const cb = sub.find((n) => n.matches && n.matches('input[type=checkbox]'));
-        if (cb) { if (cb.checked !== want) cb.click(); return cb.checked; }
-        p = p.parentElement || (p.getRootNode && p.getRootNode().host);
-      }
-      return 'checkbox not found';
-    })()`;
+      const cb = near(row);
+      if (!cb) return 'checkbox not found';
+      if (cb.checked !== want) cb.click();
+      return cb.checked;
+    })()`);
+  console.log(`[devtools-demo] Request conditions rule -> ${String(value)}`);
+  return value as boolean | string;
+}
+
+/**
+ * Selects the last Network row whose name contains `name` (skipping CORS preflights), so
+ * the details pane shows it (Preview, as the profile sets). Returns true or a reason.
+ */
+async function selectNetworkRow(name: string, tab = 'Preview'): Promise<unknown> {
+  const walk = `const all = []; const walk = (n) => { if (!n) return; all.push(n); if (n.shadowRoot) walk(n.shadowRoot); for (const c of n.children || []) walk(c); }; walk(document.documentElement);
+      const press = (el) => { for (const type of ['mousedown', 'mouseup', 'click']) el.dispatchEvent(new MouseEvent(type, { bubbles: true, composed: true })); };`;
+  const row = await devtoolsEval(`(() => { ${walk}
+      // Re-apply the "action" filter if a navigation cleared it.
+      const filter = all.find((n) => n.tagName === 'INPUT' && n.getAttribute('placeholder') === 'Filter');
+      if (filter && filter.value !== 'action') { filter.value = 'action'; filter.dispatchEvent(new Event('input', { bubbles: true, composed: true })); }
+      const rows = all.filter((n) => n.tagName === 'TR' && (n.textContent || '').includes(${JSON.stringify(name)}) && !(n.textContent || '').includes('preflight'));
+      const r = rows[rows.length - 1];
+      if (!r) return 'row not found';
+      r.scrollIntoView({ block: 'center' });
+      press(r.querySelector('td') || r);
+      return true;
+    })()`);
+  // The details pane opens after the click, so its tab (Headers / Preview / Response) is clicked separately.
+  await viewerPause(800);
+  const tabbed = row === true
+    ? await devtoolsEval(`(() => { ${walk}
+        const t = all.find((n) => n.getAttribute && n.getAttribute('role') === 'tab' && (n.textContent || '').trim() === ${JSON.stringify(tab)});
+        if (!t) return 'tab not found';
+        press(t);
+        return true;
+      })()`)
+    : row;
+  console.log(`[devtools-demo] select Network row "${name}" (${tab}) -> ${String(row)} / ${String(tabbed)}`);
+  return tabbed;
+}
+
+/** Runs a script inside the DevTools window (over Chrome's debugging port; Playwright cannot reach DevTools). */
+async function devtoolsEval(expression: string): Promise<unknown> {
+  try {
+    const list = (await (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json/list`)).json()) as { url: string; webSocketDebuggerUrl?: string }[];
+    const target = list.find((t) => t.url.startsWith('devtools://') && t.webSocketDebuggerUrl);
+    if (!target) return 'no DevTools window';
     const ws = new WebSocket(target.webSocketDebuggerUrl!);
     await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
     const reply = await new Promise<{ result?: { result?: { value?: unknown } } }>((res) => {
@@ -101,9 +134,7 @@ async function setRuleTicked(want: boolean): Promise<boolean | string> {
       ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, returnByValue: true } }));
     });
     ws.close();
-    const value = reply.result?.result?.value;
-    console.log(`[devtools-demo] Request conditions rule -> ${String(value)}`);
-    return value as boolean | string;
+    return reply.result?.result?.value;
   } catch (err) {
     return `DevTools not reachable: ${(err as Error).message}`;
   }
@@ -112,7 +143,16 @@ async function setRuleTicked(want: boolean): Promise<boolean | string> {
 /** A pause so a person watching can read the banner and the Network tab; not a wait for the app. */
 const viewerPause = (ms = 4000) => new Promise((r) => setTimeout(r, ms));
 
-test('8.1 Credit Card dispatch block, step by step with DevTools Network (demo)', async ({}, testInfo) => {
+type DemoMethod = 'credit-card' | 'paypal' | 'afterpay';
+const METHODS: Record<DemoMethod, { label: string; code: string }> = {
+  'credit-card': { label: 'Credit Card', code: 'cc' },
+  paypal: { label: 'PayPal', code: 'pp' },
+  afterpay: { label: 'Afterpay', code: 'ap' },
+};
+const method = (process.env.DEMO_METHOD ?? 'credit-card') as DemoMethod;
+const { label, code } = METHODS[method] ?? METHODS['credit-card'];
+
+test(`8.1 ${label} dispatch block, step by step with DevTools Network (demo)`, async ({}, testInfo) => {
   test.skip(process.env.DEVTOOLS_DEMO !== '1', 'Set DEVTOOLS_DEMO=1 to run the DevTools demo');
   test.setTimeout(15 * 60_000);
 
@@ -135,8 +175,13 @@ test('8.1 Credit Card dispatch block, step by step with DevTools Network (demo)'
           'inspector.drawer-split-view-state': JSON.stringify({ horizontal: { size: 0, showMode: 'Both' } }),
           'network-blocked-patterns': JSON.stringify([{ enabled: false, urlPattern: DISPATCH_PATTERN, conditions: 'BLOCKING' }]),
           'resource-view-tab': '"preview"',
+          // Keep requests across the Afterpay/PayPal redirects, or the list is cleared on return.
+          'network-log.preserve-log': 'true',
         },
       },
+      // No "Save password?" bubble over DevTools after the Afterpay/PayPal login.
+      credentials_enable_service: false,
+      profile: { password_manager_enabled: false },
     }),
   );
   const context = await chromium.launchPersistentContext(profile, {
@@ -149,7 +194,7 @@ test('8.1 Credit Card dispatch block, step by step with DevTools Network (demo)'
     ignoreDefaultArgs: ['--enable-automation'],
   });
 
-  const out = path.resolve('screenshots/videos', `${new Date().toISOString().slice(0, 10)}-8.1-cc-devtools-demo.mp4`);
+  const out = path.resolve('screenshots/videos', `${new Date().toISOString().slice(0, 10)}-8.1-${code}-devtools-demo.mp4`);
   fs.mkdirSync(path.dirname(out), { recursive: true });
   // Record only the browser window's area of the screen: the whole desktop would also
   // capture whatever else is open. (Not by window title: the title follows the page.)
@@ -164,6 +209,16 @@ test('8.1 Credit Card dispatch block, step by step with DevTools Network (demo)'
     '-offset_x', String(win.x), '-offset_y', String(win.y), '-video_size', `${win.w}x${win.h}`, '-i', 'desktop',
     '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', out,
   ], { stdio: ['pipe', 'ignore', 'ignore'] });
+  // The doc's 8.1 evidence: window shots (page + DevTools) and page shots, all from this one order.
+  const shotDir = path.resolve('screenshots', `8.1-${code}-dispatch-block-retry`);
+  fs.mkdirSync(shotDir, { recursive: true });
+  const windowShot = async (name: string) => {
+    await viewerPause(1500); // let DevTools paint the selected row before the frame is grabbed
+    await new Promise((r) => spawn(process.env.FFMPEG ?? 'ffmpeg', [
+      '-y', '-f', 'gdigrab', '-offset_x', String(win.x), '-offset_y', String(win.y), '-video_size', `${win.w}x${win.h}`,
+      '-i', 'desktop', '-frames:v', '1', path.join(shotDir, `chromium-desktop-${name}.png`),
+    ], { stdio: 'ignore' }).once('exit', r));
+  };
 
   try {
     const page = page0;
@@ -171,20 +226,42 @@ test('8.1 Credit Card dispatch block, step by step with DevTools Network (demo)'
     const paymentPage = new PaymentPage(page);
     const confirmationPage = new OrderConfirmationPage(page);
     const card = { number: TEST_CARDS.visa_approved.number, expiryMonth: '12', expiryYear: '2030', cvv: TEST_CARDS.visa_approved.cvv };
+    // One payment attempt per call: a retry click would be a second attempt against the block.
+    const pay = async (retry: boolean) => {
+      if (method === 'credit-card') {
+        if (!retry) await paymentPage.fillCreditCard(card);
+        await paymentPage.submitCreditCardOnce();
+      } else if (method === 'paypal') {
+        if (retry) {
+          // Signed out of PayPal again, so the retry gets the login screen the PayPal step expects.
+          await context.clearCookies({ domain: /paypal\.com$/ });
+          await paymentPage.selectMethod('paypal');
+        }
+        await paymentPage.payWithPayPal(process.env.PAYPAL_SANDBOX_EMAIL!, process.env.PAYPAL_SANDBOX_PASSWORD!);
+      } else {
+        if (retry) await paymentPage.selectMethod('afterpay');
+        await paymentPage.payWithAfterpay(process.env.AFTERPAY_SANDBOX_EMAIL!, process.env.AFTERPAY_SANDBOX_PASSWORD!);
+      }
+    };
 
     // Counts card payments created and reversed, to know when the failure is fully handled.
-    let created = 0;
     let reversed = 0;
     let reversalStatus = '';
-    page.on('request', (r) => { if (/method=create/i.test(r.url())) created++; });
+    let dispatchBlocked = false;
+    page.on('requestfailed', (r) => { if (/checkout\/dispatchorder/.test(r.url())) dispatchBlocked = true; });
     page.on('response', async (r) => {
-      if (!/method=reversal/i.test(r.url()) || r.status() >= 300) return;
+      if (!/method=reversal/i.test(r.url())) return;
       reversed++;
       // The same response a person opens in DevTools > Preview: paymentStatus "REFUNDED".
-      reversalStatus = await r.json().then((b) => b?.data?.paymentStatus ?? '', () => '');
+      // (Staging's PayPal reversal can time out at Frontastic: then the status code is shown.)
+      reversalStatus = r.status() < 300 ? await r.json().then((b) => b?.data?.paymentStatus ?? '', () => '') : `HTTP ${r.status()}`;
     });
 
-    await flow.arriveAtPayment({ userType: 'guest-existing-email', shipping: 'standard', region: 'AU', payment: 'credit-card' });
+    await flow.arriveAtPayment(
+      method === 'credit-card'
+        ? { userType: 'guest-existing-email', shipping: 'standard', region: 'AU', payment: 'credit-card' }
+        : { userType: 'new-user', shipping: 'standard', region: 'AU', payment: method, ...(method === 'afterpay' ? { minCartTotalAud: 100 } : {}) },
+    );
     // The test fixtures do this for every test; this demo builds its own browser, so it does it here.
     await OrderConfirmationPage.markStartingPoint(page);
 
@@ -201,14 +278,21 @@ test('8.1 Credit Card dispatch block, step by step with DevTools Network (demo)'
     await viewerPause();
 
     // 2. Pay by card: dispatch fails, the site reverses the payment and declines.
-    await banner(page, 'Step 2 · Paying by card — watch dispatchorder (blocked), orderstatus, payment reversal', '#b45309');
-    await paymentPage.fillCreditCard(card);
-    await paymentPage.submitCreditCardOnce(); // one attempt, one blocked dispatchorder, one reversal
+    await banner(page, `Step 2 · Paying by ${label} — watch dispatchorder (blocked), orderstatus, payment reversal`, '#b45309');
+    await pay(false);
+    await expect.poll(() => dispatchBlocked, { timeout: 120_000 }).toBe(true);
+    await selectNetworkRow('dispatchorder', 'Headers'); // Headers shows "(blocked:devtools)"
+    await windowShot('devtools-dispatch-blocked');
     // The failure is handled once a reversal has come back and the decline is on screen.
     await expect.poll(() => reversed, { timeout: 180_000 }).toBeGreaterThan(0);
     await paymentPage.expectPaymentDeclined();
+    await page.evaluate(() => document.getElementById('kwh-demo-banner')?.remove()); // page shot without the demo banner
+    await page.screenshot({ path: path.join(shotDir, 'chromium-desktop-dispatch-blocked.png') });
     await banner(page, `Step 2 · Payment DECLINED — reversal: paymentStatus ${reversalStatus || 'reversed'}`, '#b45309');
-    await viewerPause(6000);
+    // Preview shows paymentStatus REFUNDED; when the body has none (PayPal), Headers shows the 200.
+    await selectNetworkRow('method=reversal', reversalStatus && !reversalStatus.startsWith('HTTP') ? 'Preview' : 'Headers');
+    await windowShot('devtools-refund');
+    await viewerPause(4000);
 
     // 3. Unblock the Dispatch Order API: untick the Request conditions rule.
     if (viaPanel) await setRuleTicked(false);
@@ -216,13 +300,16 @@ test('8.1 Credit Card dispatch block, step by step with DevTools Network (demo)'
     await banner(page, 'Step 3 · Dispatch Order API UNBLOCKED — next dispatchorder goes through', '#1d4ed8');
     await viewerPause();
 
-    // 4. Retry by card. The card fields keep their values after the decline, and typing
-    // again appends to them ("4111…1111 111111"), so the retry only presses Pay.
-    await banner(page, 'Step 4 · Retrying the card payment', '#047857');
-    await paymentPage.submitCreditCardOnce();
+    // 4. Retry with the same method. Card fields keep their values after the decline, and
+    // typing again appends to them ("4111…1111 111111"), so a card retry only presses Pay.
+    await banner(page, `Step 4 · Retrying the ${label} payment`, '#047857');
+    await pay(true);
     const orderNumber = await confirmationPage.expectSuccess();
     expect(orderNumber).not.toBe('');
+    await page.screenshot({ path: path.join(shotDir, 'chromium-desktop-order-confirmation.png') });
     await banner(page, `Step 4 · Order placed: ${orderNumber}`, '#047857');
+    await selectNetworkRow('dispatchorder', 'Preview');
+    await windowShot('devtools-order-confirmation');
     testInfo.annotations.push({ type: 'order', description: orderNumber });
     await viewerPause(6000);
   } finally {
