@@ -56,6 +56,11 @@ export class PaymentPage extends BasePage {
     await submitCreditCard(this.page, this.logMsg);
   }
 
+  /** Clicks Pay once, with no retry click, so a blocked dispatch makes exactly one payment attempt. */
+  async submitCreditCardOnce(): Promise<void> {
+    await submitCreditCard(this.page, this.logMsg, { once: true });
+  }
+
   // ---------- PayPal (popup) ----------
   async payWithPayPal(email: string, password: string): Promise<void> {
     await payWithPayPal(this.page, email, password);

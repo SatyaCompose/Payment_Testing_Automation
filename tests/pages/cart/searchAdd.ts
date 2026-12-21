@@ -88,8 +88,8 @@ async function doAddRandomProductFromSearch(
   await searchbox.fill(term);
   await page.keyboard.press('Enter');
   // The search is a client-side navigation, so the load state is already
-  // "loaded" the instant Enter is pressed — without waiting for the URL, the
-  // reload below re-rendered the home page and found no products.
+  // "loaded" the instant Enter is pressed — wait for the results URL, which
+  // the product-list read below fetches.
   await page.waitForURL(/\/search\?/, { timeout: 30_000 });
   await page.waitForLoadState('domcontentloaded');
   await waitForOverlay();
@@ -108,14 +108,6 @@ async function doAddRandomProductFromSearch(
     // checkout (e.g. "Product is out of stock", or a failed CNC/store
     // scan) that it doesn't qualify. See ./plpProductData.ts.
     log(`STEP 4/6 · picking a product via the results page's embedded data (requirement: "${opts.requirement}")`);
-    // The typed search is a Next.js client-side navigation, which leaves
-    // `#__NEXT_DATA__` holding the HOME page's payload — no productList in
-    // it (confirmed live: typed search → none; same URL reloaded → 32).
-    // A hard reload of the results URL re-renders server-side with the
-    // search (and any facet) params, so the embedded list matches the page.
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await waitForOverlay();
-    await dismissInsiderOverlay(page, log);
     const choice = await pickQualifyingProductFromPlp(page, log, opts.requirement);
     if (!choice) {
       throw new Error(

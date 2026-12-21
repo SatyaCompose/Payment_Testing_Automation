@@ -171,7 +171,8 @@ export async function fillCreditCard(page: Page, log: Logger, card: CardDetails)
   log('  ✓ card number, expiry, cvv all typed');
 }
 
-export async function submitCreditCard(page: Page, log: Logger): Promise<void> {
+/** `once`: click Pay a single time, no retry clicks (a retry is a second payment attempt). */
+export async function submitCreditCard(page: Page, log: Logger, opts: { once?: boolean } = {}): Promise<void> {
   log('step 3 · submitCreditCard (Place order / Proceed to checkout)');
   const buttonNameRe =
     /place\s*order|complete\s*(order|purchase|payment)|pay\s*now|proceed\s*(to\s*)?checkout|submit\s*payment|confirm\s*(order|payment)|^pay$/i;
@@ -230,6 +231,7 @@ export async function submitCreditCard(page: Page, log: Logger): Promise<void> {
   await btn.click({ force: true, timeout: 5_000 }).catch((err) => {
     log(`  · Playwright click failed: ${(err as Error).message?.split('\n')[0]}`);
   });
+  if (opts.once) return;
   if (await hasLeftCheckout(page, 4_000)) return;
 
   // 2nd attempt: JS-native click (bypasses portal / overlay interception).

@@ -73,12 +73,16 @@ function asStr(v: unknown): string | undefined {
  * whole flow dying on a page-data change.
  */
 export async function readPlpProductList(page: Page, log: Logger): Promise<PlpProduct[]> {
-  const raw = await page
-    .locator('#__NEXT_DATA__')
-    .textContent()
-    .catch(() => null);
+  // A typed search is a client-side navigation, so the live page's
+  // #__NEXT_DATA__ still holds the home page's payload. Fetch the same URL's
+  // server render in the background (same cookies) instead of reloading the page.
+  const html = await page.request
+    .get(page.url())
+    .then((r) => r.text())
+    .catch(() => '');
+  const raw = /<script[^>]*id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/.exec(html)?.[1];
   if (!raw) {
-    log('  · no #__NEXT_DATA__ script found on this page');
+    log('  · no #__NEXT_DATA__ script in the results page HTML');
     return [];
   }
 
