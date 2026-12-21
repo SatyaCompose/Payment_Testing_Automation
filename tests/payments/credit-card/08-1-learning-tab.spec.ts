@@ -31,7 +31,18 @@ test('learning tab: person drives DevTools at the payment step', async () => {
   test.skip(process.env.LEARN_TAB !== '1', 'Set LEARN_TAB=1 to open the learning tab');
   test.setTimeout(70 * 60_000);
   const profile = process.env.LEARN_PROFILE!;
-  fs.mkdirSync(profile, { recursive: true });
+  fs.mkdirSync(path.join(profile, 'Default'), { recursive: true });
+  // Open on the Network panel, docked right, filtered to the site's "action" calls, keeping requests across redirects.
+  const prefsFile = path.join(profile, 'Default', 'Preferences');
+  if (!fs.existsSync(prefsFile)) {
+    fs.writeFileSync(prefsFile, JSON.stringify({
+      devtools: { preferences: {
+        'panel-selected-tab': '"network"', currentDockState: '"right"', 'network-text-filter': JSON.stringify(process.env.LEARN_FILTER ?? 'action'),
+        'network-log.preserve-log': 'true', 'resource-view-tab': '"preview"',
+      } },
+      credentials_enable_service: false, profile: { password_manager_enabled: false },
+    }));
+  }
 
   const context = await chromium.launchPersistentContext(profile, {
     headless: false,
@@ -59,7 +70,7 @@ test('learning tab: person drives DevTools at the payment step', async () => {
   const closed = new Promise<void>((r) => context.once('close', () => r()));
   try {
     await new CheckoutFlow(page).arriveAtPayment({ userType: 'guest-existing-email', shipping: 'standard', region: 'AU', payment: 'credit-card' });
-    await banner(page, 'Your turn — show the DevTools steps (Network tab, block/unblock dispatchorder, pay). Close this window when done.');
+    await banner(page, process.env.LEARN_BANNER ?? 'Your turn — show the DevTools steps (Network tab, block/unblock dispatchorder, pay). Close this window when done.');
   } catch (err) {
     console.log(`[learning-tab] could not reach the payment step: ${(err as Error).message.split('\n')[0]}`);
   }

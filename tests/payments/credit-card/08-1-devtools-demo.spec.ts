@@ -93,14 +93,19 @@ async function setRuleTicked(want: boolean): Promise<boolean | string> {
  * Selects the last Network row whose name contains `name` (skipping CORS preflights), so
  * the details pane shows it (Preview, as the profile sets). Returns true or a reason.
  */
-async function selectNetworkRow(name: string, tab = 'Preview', expandJson = false): Promise<unknown> {
+async function selectNetworkRow(name: string, tab = 'Preview', expandJson = false, filterText = 'action'): Promise<unknown> {
   const walk = `const all = []; const walk = (n) => { if (!n) return; all.push(n); if (n.shadowRoot) walk(n.shadowRoot); for (const c of n.children || []) walk(c); }; walk(document.documentElement);
       const press = (el) => { for (const type of ['mousedown', 'mouseup', 'click']) el.dispatchEvent(new MouseEvent(type, { bubbles: true, composed: true })); };`;
-  const row = await devtoolsEval(`(() => { ${walk}
-      // Re-apply the "action" filter if a navigation cleared it.
+  // Set the Network filter ("action" for the site's calls, "beacon" for Riskified); a navigation can also clear it.
+  const refiltered = await devtoolsEval(`(() => { ${walk}
       const filter = all.find((n) => n.tagName === 'INPUT' && n.getAttribute('placeholder') === 'Filter');
-      if (filter && filter.value !== 'action') { filter.value = 'action'; filter.dispatchEvent(new Event('input', { bubbles: true, composed: true })); }
-      const rows = all.filter((n) => n.tagName === 'TR' && (n.textContent || '').includes(${JSON.stringify(name)}) && !(n.textContent || '').includes('preflight'));
+      if (!filter || filter.value === ${JSON.stringify(filterText)}) return false;
+      filter.value = ${JSON.stringify(filterText)}; filter.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      return true;
+    })()`);
+  if (refiltered === true) await viewerPause(800); // the list re-renders with the new filter
+  const row = await devtoolsEval(`(() => { ${walk}
+      const rows = all.filter((n) => n.tagName === 'TR' && n.offsetParent !== null && (n.textContent || '').includes(${JSON.stringify(name)}) && !(n.textContent || '').includes('preflight'));
       const r = rows[rows.length - 1];
       if (!r) return 'row not found';
       r.scrollIntoView({ block: 'center' });
@@ -161,8 +166,10 @@ const METHODS: Record<DemoMethod, { label: string; code: string }> = {
 };
 const method = (process.env.DEMO_METHOD ?? 'credit-card') as DemoMethod;
 const { label, code } = METHODS[method] ?? METHODS['credit-card'];
+// DEMO_FLOW=beacon: a normal payment (no blocking), Network filtered to "beacon", to show Riskified's beacon call.
+const beaconOnly = process.env.DEMO_FLOW === 'beacon';
 
-test(`8.1 ${label} dispatch block, step by step with DevTools Network (demo)`, async ({}, testInfo) => {
+test(beaconOnly ? `8.2 ${label} Riskified beacon on a normal payment, DevTools Network (demo)` : `8.1 ${label} dispatch block, step by step with DevTools Network (demo)`, async ({}, testInfo) => {
   test.skip(process.env.DEVTOOLS_DEMO !== '1', 'Set DEVTOOLS_DEMO=1 to run the DevTools demo');
   test.setTimeout(15 * 60_000);
 
@@ -177,7 +184,7 @@ test(`8.1 ${label} dispatch block, step by step with DevTools Network (demo)`, a
         preferences: {
           'panel-selected-tab': '"network"',
           currentDockState: '"right"',
-          'network-text-filter': '"action"',
+          'network-text-filter': beaconOnly ? '"beacon"' : '"action"',
           // Drawer open on Request conditions, with the dispatchorder rule present but unticked.
           'drawer-view-tab-order': JSON.stringify({ 'console-view': 10, 'network.blocked-urls': 20 }),
           'drawer-view-selected-tab': '"network.blocked-urls"',
@@ -204,7 +211,7 @@ test(`8.1 ${label} dispatch block, step by step with DevTools Network (demo)`, a
     ignoreDefaultArgs: ['--enable-automation'],
   });
 
-  const out = path.resolve('screenshots/videos', `${new Date().toISOString().slice(0, 10)}-8.1-${code}-devtools-demo.mp4`);
+  const out = path.resolve('screenshots/videos', `${new Date().toISOString().slice(0, 10)}-8.1-${code}-${beaconOnly ? 'beacon' : 'devtools-demo'}.mp4`);
   fs.mkdirSync(path.dirname(out), { recursive: true });
   // Record only the browser window's area of the screen: the whole desktop would also
   // capture whatever else is open. (Not by window title: the title follows the page.)
@@ -220,10 +227,18 @@ test(`8.1 ${label} dispatch block, step by step with DevTools Network (demo)`, a
     '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', out,
   ], { stdio: ['pipe', 'ignore', 'ignore'] });
   // The doc's 8.1 evidence: window shots (page + DevTools) and page shots, all from this one order.
-  const shotDir = path.resolve('screenshots', `8.1-${code}-dispatch-block-retry`);
+  // Section 8 has three cases: 8.1 dispatch block + retry, 8.2 Riskified beacon, 8.3 Riskified override.
+  const shotDir = path.resolve('screenshots', beaconOnly ? `8.2-${code}-riskified-beacon` : `8.1-${code}-dispatch-block-retry`);
   fs.mkdirSync(shotDir, { recursive: true });
   const windowShot = async (name: string) => {
     await viewerPause(1500); // let DevTools paint the selected row before the frame is grabbed
+    // The window draws itself (PrintWindow), so notifications or anything on top are not captured.
+    const file = path.join(shotDir, `chromium-desktop-${name}.png`);
+    const ok = await new Promise<boolean>((r) => spawn('powershell.exe', [
+      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.resolve('tests/scripts/window-shot.ps1'), '-ProfileDir', profile, '-Out', file,
+    ], { stdio: 'ignore' }).once('exit', (code) => r(code === 0)));
+    if (ok) return;
+    console.log(`[devtools-demo] window capture failed for ${name}; falling back to the screen area`);
     await new Promise((r) => spawn(process.env.FFMPEG ?? 'ffmpeg', [
       '-y', '-f', 'gdigrab', '-offset_x', String(win.x), '-offset_y', String(win.y), '-video_size', `${win.w}x${win.h}`,
       '-i', 'desktop', '-frames:v', '1', path.join(shotDir, `chromium-desktop-${name}.png`),
@@ -255,6 +270,12 @@ test(`8.1 ${label} dispatch block, step by step with DevTools Network (demo)`, a
     };
 
     // Counts card payments created and reversed, to know when the failure is fully handled.
+    // Riskified's browser beacon: beacon.riskified.com/?shop=…&sid=<cart_token>.
+    let cartToken = '';
+    page.on('request', (r) => {
+      const m = /beacon\.riskified\.com\/\?.*\bsid=([\w-]+)/i.exec(r.url());
+      if (m) cartToken = m[1];
+    });
     let reversed = 0;
     let reversalStatus = '';
     let dispatchBlocked = false;
@@ -277,6 +298,23 @@ test(`8.1 ${label} dispatch block, step by step with DevTools Network (demo)`, a
     );
     // The test fixtures do this for every test; this demo builds its own browser, so it does it here.
     await OrderConfirmationPage.markStartingPoint(page);
+
+    if (beaconOnly) {
+      // Normal payment; the beacon fires as the checkout loads and is kept by Preserve log.
+      await banner(page, `Riskified beacon · paying by ${label} normally — Network filtered to "beacon"`, '#6d28d9');
+      await pay(false);
+      const placed = (await confirmationPage.expectSuccess()).match(/CT-\d+/)?.[0] ?? '';
+      expect(placed).not.toBe('');
+      expect(cartToken, 'Riskified beacon (beacon.riskified.com ?sid=) fired').not.toBe('');
+      await banner(page, `Order ${placed} · Riskified beacon fired — cart_token (sid) ${cartToken}`, '#6d28d9');
+      await confirmationPage.expandOrderSummary();
+      await page.getByText(/^\s*order\s*summary\s*$/i).first().scrollIntoViewIfNeeded().catch(() => {});
+      await selectNetworkRow('sid=', 'Response', false, 'beacon');
+      await windowShot('devtools-riskified-beacon');
+      console.log(`[devtools-demo] riskified cart_token: ${cartToken} (order ${placed})`);
+      testInfo.annotations.push({ type: 'order', description: placed }, { type: 'cart_token', description: cartToken });
+      return;
+    }
 
     // 1. Block the Dispatch Order API by ticking the rule in DevTools > Request conditions.
     // If the DevTools panel cannot be driven, block the same pattern through Chrome directly.
@@ -324,6 +362,7 @@ test(`8.1 ${label} dispatch block, step by step with DevTools Network (demo)`, a
     await page.getByText(/^\s*order\s*summary\s*$/i).first().scrollIntoViewIfNeeded().catch(() => {});
     await selectNetworkRow('dispatchorder', 'Preview');
     await windowShot('devtools-order-confirmation');
+
     testInfo.annotations.push({ type: 'order', description: orderNumber });
     await viewerPause(6000);
   } finally {
