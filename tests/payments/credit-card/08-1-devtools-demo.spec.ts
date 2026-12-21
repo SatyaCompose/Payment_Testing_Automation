@@ -93,7 +93,7 @@ async function setRuleTicked(want: boolean): Promise<boolean | string> {
  * Selects the last Network row whose name contains `name` (skipping CORS preflights), so
  * the details pane shows it (Preview, as the profile sets). Returns true or a reason.
  */
-async function selectNetworkRow(name: string, tab = 'Preview'): Promise<unknown> {
+async function selectNetworkRow(name: string, tab = 'Preview', expandJson = false): Promise<unknown> {
   const walk = `const all = []; const walk = (n) => { if (!n) return; all.push(n); if (n.shadowRoot) walk(n.shadowRoot); for (const c of n.children || []) walk(c); }; walk(document.documentElement);
       const press = (el) => { for (const type of ['mousedown', 'mouseup', 'click']) el.dispatchEvent(new MouseEvent(type, { bubbles: true, composed: true })); };`;
   const row = await devtoolsEval(`(() => { ${walk}
@@ -117,6 +117,16 @@ async function selectNetworkRow(name: string, tab = 'Preview'): Promise<unknown>
         return true;
       })()`)
     : row;
+  if (tabbed === true && expandJson) {
+    // Preview's JSON tree opens one level deep; expand the collapsed nodes (e.g. data: {…paymentStatus…}).
+    await viewerPause(800);
+    const opened = await devtoolsEval(`(() => { ${walk}
+        const closed = all.filter((n) => n.getAttribute && n.getAttribute('role') === 'treeitem' && n.getAttribute('aria-expanded') === 'false').slice(0, 20);
+        closed.forEach((n) => press(n));
+        return closed.length;
+      })()`);
+    console.log(`[devtools-demo] expanded ${String(opened)} Preview node(s)`);
+  }
   console.log(`[devtools-demo] select Network row "${name}" (${tab}) -> ${String(row)} / ${String(tabbed)}`);
   return tabbed;
 }
@@ -254,7 +264,10 @@ test(`8.1 ${label} dispatch block, step by step with DevTools Network (demo)`, a
       reversed++;
       // The same response a person opens in DevTools > Preview: paymentStatus "REFUNDED".
       // (Staging's PayPal reversal can time out at Frontastic: then the status code is shown.)
-      reversalStatus = r.status() < 300 ? await r.json().then((b) => b?.data?.paymentStatus ?? '', () => '') : `HTTP ${r.status()}`;
+      // Body shapes differ by method (CC: data.paymentStatus; Afterpay nests it elsewhere), so search the text.
+      reversalStatus = r.status() < 300
+        ? await r.text().then((t) => t.match(/"paymentStatus"\s*:\s*"(\w+)"/i)?.[1] ?? (/refunded/i.test(t) ? 'REFUNDED' : ''), () => '')
+        : `HTTP ${r.status()}`;
     });
 
     await flow.arriveAtPayment(
@@ -288,7 +301,8 @@ test(`8.1 ${label} dispatch block, step by step with DevTools Network (demo)`, a
     await paymentPage.expectPaymentDeclined();
     await banner(page, `Step 2 · Payment DECLINED — reversal: paymentStatus ${reversalStatus || 'reversed'}`, '#b45309');
     // Preview shows paymentStatus REFUNDED; when the body has none (PayPal), Headers shows the 200.
-    await selectNetworkRow('method=reversal', reversalStatus && !reversalStatus.startsWith('HTTP') ? 'Preview' : 'Headers');
+    // Always Preview, with the JSON expanded, so the REFUNDED status itself is on screen.
+    await selectNetworkRow('method=reversal', 'Preview', true);
     await windowShot('devtools-refund');
     await viewerPause(4000);
 
