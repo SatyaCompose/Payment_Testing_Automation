@@ -304,8 +304,10 @@ test(`8.1 ${label} dispatch block, step by step with DevTools Network (demo)`, a
     await pay(true);
     const orderNumber = await confirmationPage.expectSuccess();
     expect(orderNumber).not.toBe('');
-    await page.screenshot({ path: path.join(shotDir, 'chromium-desktop-order-confirmation.png') });
     await banner(page, `Step 4 · Order placed: ${orderNumber}`, '#047857');
+    // With DevTools docked the page is in its tablet layout, where "Order summary" starts collapsed.
+    await confirmationPage.expandOrderSummary();
+    await page.getByText(/^\s*order\s*summary\s*$/i).first().scrollIntoViewIfNeeded().catch(() => {});
     await selectNetworkRow('dispatchorder', 'Preview');
     await windowShot('devtools-order-confirmation');
     testInfo.annotations.push({ type: 'order', description: orderNumber });

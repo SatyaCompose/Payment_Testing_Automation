@@ -144,7 +144,7 @@ export class OrderConfirmationPage extends BasePage {
    * No-op when Subtotal is already visible (desktop, or a mobile skin
    * that renders the accordion open by default).
    */
-  private async expandOrderSummary(): Promise<void> {
+  async expandOrderSummary(): Promise<void> {
     const subtotal = this.page.getByText(/^\s*subtotal\s*/i).first();
     if (await subtotal.isVisible().catch(() => false)) {
       // eslint-disable-next-line no-console
