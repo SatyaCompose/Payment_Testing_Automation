@@ -105,7 +105,7 @@ The regression specs (`08-1-dispatch-block-evidence.spec.ts` per method) block t
 - Chrome opens with DevTools docked right, on Network, filter `action`, Request conditions drawer open.
 - Blocking = ticking the rule `*://kwh-kitchenwarehouse.frontastic.io/frontastic/action/checkout/dispatchorder` in Request conditions; unblocking = unticking it. Never a hidden `page.route()` for evidence the client sees.
 - One payment attempt per step (`submitCreditCardOnce`), so there is one blocked `dispatchorder` and one reversal.
-- Saves to `screenshots/8.1-<cc|pp|ap>-dispatch-block-retry/`: `devtools-dispatch-blocked` (blocked row, Headers), `devtools-refund` (`handlePayment?method=reversal`, Preview → REFUNDED), `dispatch-blocked` (declined page), `order-confirmation`, `devtools-order-confirmation` (successful `dispatchorder`, Preview). Window shots are taken of the browser's screen area, so anything drawn over it is captured.
+- Saves to `screenshots/8.1-<cc|pp|ap>-dispatch-block-retry/`: `devtools-dispatch-blocked` (blocked row, Headers), `devtools-refund` (`handlePayment?method=reversal`, Preview → REFUNDED, beside the declined page — used for both the doc's "Payment declined" and "Payment Refund call" slots), `order-confirmation`, `devtools-order-confirmation` (successful `dispatchorder`, Preview). Window shots are taken of the browser's screen area, so anything drawn over it is captured.
 
 ## Running
 

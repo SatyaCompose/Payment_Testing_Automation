@@ -286,8 +286,6 @@ test(`8.1 ${label} dispatch block, step by step with DevTools Network (demo)`, a
     // The failure is handled once a reversal has come back and the decline is on screen.
     await expect.poll(() => reversed, { timeout: 180_000 }).toBeGreaterThan(0);
     await paymentPage.expectPaymentDeclined();
-    await page.evaluate(() => document.getElementById('kwh-demo-banner')?.remove()); // page shot without the demo banner
-    await page.screenshot({ path: path.join(shotDir, 'chromium-desktop-dispatch-blocked.png') });
     await banner(page, `Step 2 · Payment DECLINED — reversal: paymentStatus ${reversalStatus || 'reversed'}`, '#b45309');
     // Preview shows paymentStatus REFUNDED; when the body has none (PayPal), Headers shows the 200.
     await selectNetworkRow('method=reversal', reversalStatus && !reversalStatus.startsWith('HTTP') ? 'Preview' : 'Headers');
