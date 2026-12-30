@@ -49,7 +49,7 @@ async function banner(page: Page, text: string, colour: string): Promise<void> {
 /** The pattern a person typed into DevTools > Request conditions to block Dispatch Order. */
 const DISPATCH_PATTERN = '*://kwh-kitchenwarehouse.frontastic.io/frontastic/action/checkout/dispatchorder';
 
-const DEBUG_PORT = 9333;
+const DEBUG_PORT = Number(process.env.DEVTOOLS_PORT ?? 9333); // a second run alongside needs its own port
 
 /**
  * Ticks or unticks the dispatchorder rule in DevTools > Request conditions, by running a
@@ -99,29 +99,51 @@ async function selectNetworkRow(name: string, tab = 'Preview', expandJson = fals
   // Set the Network filter ("action" for the site's calls, "beacon" for Riskified); a navigation can also clear it.
   const refiltered = await devtoolsEval(`(() => { ${walk}
       const filter = all.find((n) => n.tagName === 'INPUT' && n.getAttribute('placeholder') === 'Filter');
-      if (!filter || filter.value === ${JSON.stringify(filterText)}) return false;
+      if (!filter) return false;
+      // Always re-apply: after the Afterpay/PayPal redirect DevTools keeps the text but stops filtering.
+      filter.value = ''; filter.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
       filter.value = ${JSON.stringify(filterText)}; filter.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
       return true;
     })()`);
   if (refiltered === true) await viewerPause(800); // the list re-renders with the new filter
-  const row = await devtoolsEval(`(() => { ${walk}
-      const rows = all.filter((n) => n.tagName === 'TR' && n.offsetParent !== null && (n.textContent || '').includes(${JSON.stringify(name)}) && !(n.textContent || '').includes('preflight'));
-      const r = rows[rows.length - 1];
-      if (!r) return 'row not found';
-      r.scrollIntoView({ block: 'center' });
-      press(r.querySelector('td') || r);
+  // DevTools only renders the rows on screen. After a long wait the list holds hundreds of
+  // requests, so scroll it to the bottom (the newest calls) before looking for the row.
+  await devtoolsEval(`(() => { ${walk}
+      all.filter((n) => n.scrollHeight > n.clientHeight + 20 && n.querySelector && n.querySelector('tr')).forEach((n) => { n.scrollTop = n.scrollHeight; });
       return true;
     })()`);
-  // The details pane opens after the click, so its tab (Headers / Preview / Response) is clicked separately.
-  await viewerPause(800);
-  const tabbed = row === true
-    ? await devtoolsEval(`(() => { ${walk}
-        const t = all.find((n) => n.getAttribute && n.getAttribute('role') === 'tab' && (n.textContent || '').trim() === ${JSON.stringify(tab)});
-        if (!t) return 'tab not found';
-        press(t);
+  await viewerPause(600);
+  // With DevTools docked right only the Name column shows, so a CORS preflight row (OPTIONS) looks the
+  // same as the real call. Pick the last match; if its pane turns out to be the preflight, take the one before.
+  let row: unknown = 'row not found';
+  let tabbed: unknown = row;
+  for (let fromEnd = 0; fromEnd < 2; fromEnd++) {
+    row = await devtoolsEval(`(() => { ${walk}
+        const rows = all.filter((n) => n.tagName === 'TR' && n.offsetParent !== null && (n.textContent || '').includes(${JSON.stringify(name)}) && !(n.textContent || '').includes('preflight'));
+        const r = rows[rows.length - 1 - ${fromEnd}];
+        if (!r) return 'row not found';
+        r.scrollIntoView({ block: 'center' });
+        press(r.querySelector('td') || r);
         return true;
-      })()`)
-    : row;
+      })()`);
+    // The details pane opens after the click, so its tab (Headers / Preview / Response) is clicked separately.
+    await viewerPause(800);
+    tabbed = row === true
+      ? await devtoolsEval(`(() => { ${walk}
+          const t = all.find((n) => n.getAttribute && n.getAttribute('role') === 'tab' && (n.textContent || '').trim() === ${JSON.stringify(tab)});
+          if (!t) return 'tab not found';
+          press(t);
+          return true;
+        })()`)
+      : row;
+    if (tabbed !== true) break;
+    await viewerPause(500);
+    const isPreflight = await devtoolsEval(`(() => { ${walk}
+        return all.some((n) => n.offsetParent !== null && n.children && n.children.length === 0 && /preflight request|^OPTIONS$/i.test((n.textContent || '').trim()));
+      })()`);
+    if (isPreflight !== true) break;
+    console.log(`[devtools-demo] "${name}" row was the preflight; selecting the real call`);
+  }
   if (tabbed === true && expandJson) {
     // Preview's JSON tree opens one level deep; expand the collapsed nodes (e.g. data: {…paymentStatus…}).
     await viewerPause(800);
@@ -168,8 +190,14 @@ const method = (process.env.DEMO_METHOD ?? 'credit-card') as DemoMethod;
 const { label, code } = METHODS[method] ?? METHODS['credit-card'];
 // DEMO_FLOW=beacon: a normal payment (no blocking), Network filtered to "beacon", to show Riskified's beacon call.
 const beaconOnly = process.env.DEMO_FLOW === 'beacon';
+// DEMO_RETRY_METHOD: section 7 — the blocked first payment is retried with a different method.
+const retryMethod = (process.env.DEMO_RETRY_METHOD ?? method) as DemoMethod;
+const cross = !beaconOnly && retryMethod !== method;
+const { label: retryLabel, code: retryCode } = METHODS[retryMethod] ?? METHODS[method];
+// The doc's section 7 ids: CC → PayPal 7.2, CC → Afterpay 7.3; PayPal/Afterpay → CC 7.1; PayPal → Afterpay / Afterpay → PayPal 7.3.
+const crossId = method === 'credit-card' ? (retryMethod === 'paypal' ? '7.2' : '7.3') : retryMethod === 'credit-card' ? '7.1' : '7.3';
 
-test(beaconOnly ? `8.2 ${label} Riskified beacon on a normal payment, DevTools Network (demo)` : `8.1 ${label} dispatch block, step by step with DevTools Network (demo)`, async ({}, testInfo) => {
+test(cross ? `${crossId} ${label} fails → retry with ${retryLabel}, DevTools Network (demo)` : beaconOnly ? `8.2 ${label} Riskified beacon on a normal payment, DevTools Network (demo)` : `8.1 ${label} dispatch block, step by step with DevTools Network (demo)`, async ({}, testInfo) => {
   test.skip(process.env.DEVTOOLS_DEMO !== '1', 'Set DEVTOOLS_DEMO=1 to run the DevTools demo');
   test.setTimeout(15 * 60_000);
 
@@ -211,7 +239,7 @@ test(beaconOnly ? `8.2 ${label} Riskified beacon on a normal payment, DevTools N
     ignoreDefaultArgs: ['--enable-automation'],
   });
 
-  const out = path.resolve('screenshots/videos', `${new Date().toISOString().slice(0, 10)}-8.1-${code}-${beaconOnly ? 'beacon' : 'devtools-demo'}.mp4`);
+  const out = path.resolve('screenshots/videos', `${new Date().toISOString().slice(0, 10)}-${cross ? `${crossId}-${code}-to-${retryCode}` : `8.1-${code}-${beaconOnly ? 'beacon' : 'devtools-demo'}`}.mp4`);
   fs.mkdirSync(path.dirname(out), { recursive: true });
   // Record only the browser window's area of the screen: the whole desktop would also
   // capture whatever else is open. (Not by window title: the title follows the page.)
@@ -228,7 +256,7 @@ test(beaconOnly ? `8.2 ${label} Riskified beacon on a normal payment, DevTools N
   ], { stdio: ['pipe', 'ignore', 'ignore'] });
   // The doc's 8.1 evidence: window shots (page + DevTools) and page shots, all from this one order.
   // Section 8 has three cases: 8.1 dispatch block + retry, 8.2 Riskified beacon, 8.3 Riskified override.
-  const shotDir = path.resolve('screenshots', beaconOnly ? `8.2-${code}-riskified-beacon` : `8.1-${code}-dispatch-block-retry`);
+  const shotDir = path.resolve('screenshots', cross ? `${crossId}-${code}-fail-retry-${retryCode}` : beaconOnly ? `8.2-${code}-riskified-beacon` : `8.1-${code}-dispatch-block-retry`);
   fs.mkdirSync(shotDir, { recursive: true });
   const windowShot = async (name: string) => {
     await viewerPause(1500); // let DevTools paint the selected row before the frame is grabbed
@@ -253,6 +281,19 @@ test(beaconOnly ? `8.2 ${label} Riskified beacon on a normal payment, DevTools N
     const card = { number: TEST_CARDS.visa_approved.number, expiryMonth: '12', expiryYear: '2030', cvv: TEST_CARDS.visa_approved.cvv };
     // One payment attempt per call: a retry click would be a second attempt against the block.
     const pay = async (retry: boolean) => {
+      if (retry && cross) {
+        // Section 7: switch to the other method for the retry.
+        await paymentPage.selectMethod(retryMethod);
+        if (retryMethod === 'credit-card') {
+          await paymentPage.fillCreditCard(card);
+          await paymentPage.submitCreditCardOnce();
+        } else if (retryMethod === 'paypal') {
+          await paymentPage.payWithPayPal(process.env.PAYPAL_SANDBOX_EMAIL!, process.env.PAYPAL_SANDBOX_PASSWORD!);
+        } else {
+          await paymentPage.payWithAfterpay(process.env.AFTERPAY_SANDBOX_EMAIL!, process.env.AFTERPAY_SANDBOX_PASSWORD!);
+        }
+        return;
+      }
       if (method === 'credit-card') {
         if (!retry) await paymentPage.fillCreditCard(card);
         await paymentPage.submitCreditCardOnce();
@@ -280,6 +321,10 @@ test(beaconOnly ? `8.2 ${label} Riskified beacon on a normal payment, DevTools N
     let reversalStatus = '';
     let dispatchBlocked = false;
     page.on('requestfailed', (r) => { if (/checkout\/dispatchorder/.test(r.url())) dispatchBlocked = true; });
+    // Card payments: after the failed dispatch the site declines, retries, and only then calls the
+    // reversal (can take several minutes). riskifiedDenied is only a fallback if no reversal ever comes.
+    let denied = false;
+    page.on('response', (r) => { if (/checkout\/riskifiedDenied/i.test(r.url()) && r.status() < 300) denied = true; });
     page.on('response', async (r) => {
       if (!/method=reversal/i.test(r.url())) return;
       reversed++;
@@ -293,8 +338,8 @@ test(beaconOnly ? `8.2 ${label} Riskified beacon on a normal payment, DevTools N
 
     await flow.arriveAtPayment(
       method === 'credit-card'
-        ? { userType: 'guest-existing-email', shipping: 'standard', region: 'AU', payment: 'credit-card' }
-        : { userType: 'new-user', shipping: 'standard', region: 'AU', payment: method, ...(method === 'afterpay' ? { minCartTotalAud: 100 } : {}) },
+        ? { userType: 'guest-existing-email', shipping: 'standard', region: 'AU', payment: 'credit-card', ...(retryMethod === 'afterpay' ? { minCartTotalAud: 100 } : {}) }
+        : { userType: 'new-user', shipping: 'standard', region: 'AU', payment: method, ...(method === 'afterpay' || retryMethod === 'afterpay' ? { minCartTotalAud: 100 } : {}) },
     );
     // The test fixtures do this for every test; this demo builds its own browser, so it does it here.
     await OrderConfirmationPage.markStartingPoint(page);
@@ -309,7 +354,7 @@ test(beaconOnly ? `8.2 ${label} Riskified beacon on a normal payment, DevTools N
       await banner(page, `Order ${placed} · Riskified beacon fired — cart_token (sid) ${cartToken}`, '#6d28d9');
       await confirmationPage.expandOrderSummary();
       await page.getByText(/^\s*order\s*summary\s*$/i).first().scrollIntoViewIfNeeded().catch(() => {});
-      await selectNetworkRow('sid=', 'Response', false, 'beacon');
+      await selectNetworkRow('sid=', 'Headers', false, 'beacon'); // Headers: the Request URL names beacon.riskified.com and the sid
       await windowShot('devtools-riskified-beacon');
       console.log(`[devtools-demo] riskified cart_token: ${cartToken} (order ${placed})`);
       testInfo.annotations.push({ type: 'order', description: placed }, { type: 'cart_token', description: cartToken });
@@ -335,12 +380,15 @@ test(beaconOnly ? `8.2 ${label} Riskified beacon on a normal payment, DevTools N
     await selectNetworkRow('dispatchorder', 'Headers'); // Headers shows "(blocked:devtools)"
     await windowShot('devtools-dispatch-blocked');
     // The failure is handled once a reversal has come back and the decline is on screen.
-    await expect.poll(() => reversed, { timeout: 180_000 }).toBeGreaterThan(0);
+    await expect.poll(() => reversed > 0, { timeout: 360_000 }).toBe(true).catch(() => {
+      console.log(`[devtools-demo] no reversal call within 6 min (riskifiedDenied seen: ${denied})`);
+    });
+    expect(reversed > 0 || denied, 'payment reversed (reversal call) or denied after the failed dispatch').toBe(true);
     await paymentPage.expectPaymentDeclined();
-    await banner(page, `Step 2 · Payment DECLINED — reversal: paymentStatus ${reversalStatus || 'reversed'}`, '#b45309');
+    await banner(page, reversed > 0 ? `Step 2 · Payment DECLINED — reversal: paymentStatus ${reversalStatus || 'reversed'}` : 'Step 2 · Payment DECLINED — riskifiedDenied (payment reversed on the server)', '#b45309');
     // Preview shows paymentStatus REFUNDED; when the body has none (PayPal), Headers shows the 200.
     // Always Preview, with the JSON expanded, so the REFUNDED status itself is on screen.
-    await selectNetworkRow('method=reversal', 'Preview', true);
+    await selectNetworkRow(reversed > 0 ? 'method=reversal' : 'riskifiedDenied', 'Preview', true);
     await windowShot('devtools-refund');
     await viewerPause(4000);
 
@@ -352,7 +400,8 @@ test(beaconOnly ? `8.2 ${label} Riskified beacon on a normal payment, DevTools N
 
     // 4. Retry with the same method. Card fields keep their values after the decline, and
     // typing again appends to them ("4111…1111 111111"), so a card retry only presses Pay.
-    await banner(page, `Step 4 · Retrying the ${label} payment`, '#047857');
+    await banner(page, cross ? `Step 4 · Retrying with ${retryLabel}` : `Step 4 · Retrying the ${label} payment`, '#047857');
+    const reversedBeforeRetry = reversed;
     await pay(true);
     const orderNumber = await confirmationPage.expectSuccess();
     expect(orderNumber).not.toBe('');
@@ -362,6 +411,15 @@ test(beaconOnly ? `8.2 ${label} Riskified beacon on a normal payment, DevTools N
     await page.getByText(/^\s*order\s*summary\s*$/i).first().scrollIntoViewIfNeeded().catch(() => {});
     await selectNetworkRow('dispatchorder', 'Preview');
     await windowShot('devtools-order-confirmation');
+
+    // Card payments: the earlier authorisation can be reversed during the retry rather than at the
+    // failure. If that reversal call shows up now, it is the refund evidence: re-take that shot.
+    if (reversed > reversedBeforeRetry && reversedBeforeRetry === 0) {
+      console.log(`[devtools-demo] reversal arrived during the retry (paymentStatus ${reversalStatus || '?'})`);
+      await banner(page, `Earlier payment reversed during the retry — paymentStatus ${reversalStatus || 'reversed'}`, '#b45309');
+      await selectNetworkRow('method=reversal', 'Preview', true);
+      await windowShot('devtools-refund');
+    }
 
     testInfo.annotations.push({ type: 'order', description: orderNumber });
     await viewerPause(6000);

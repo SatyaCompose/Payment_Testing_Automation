@@ -9,7 +9,7 @@ interface Row {
 }
 
 /**
- * Fetches the KWH gift-card sheet as CSV and returns the first row whose
+ * Fetches the KWH gift-card sheet as CSV and returns the first unused rows (comma-separated) whose
  * Status column is empty. Requires the sheet to be shared "Anyone with the
  * link" so the export URL is anon-fetchable. Override the sheet target via
  * `GIFT_CARD_SHEET_ID` / `GIFT_CARD_SHEET_GID`.
@@ -18,9 +18,7 @@ interface Row {
  * `GIFT_CARD_NUMBER` env var so tests still have an escape hatch.
  */
 export async function getFirstAvailableGiftCard(): Promise<string> {
-  // An explicitly chosen card wins: the sheet's Status column lags behind real
-  // usage, so its "first unused" row can be a spent card.
-  if (process.env.GIFT_CARD_NUMBER) return process.env.GIFT_CARD_NUMBER;
+  // Always the sheet (GIFT_CARD_NUMBER is only the fallback when it can't be read).
   const sheetId = process.env.GIFT_CARD_SHEET_ID ?? DEFAULT_SHEET_ID;
   const gid = process.env.GIFT_CARD_SHEET_GID ?? DEFAULT_SHEET_GID;
   const url = `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv&gid=${gid}`;
@@ -35,11 +33,13 @@ export async function getFirstAvailableGiftCard(): Promise<string> {
     await ctx.dispose();
 
     const rows = parseCsv(csv);
-    const firstAvailable = rows.find((r) => r.code && !r.status);
-    if (!firstAvailable) {
+    // The Status column lags behind real use, so hand the checkout the first few
+    // unused cards (comma-separated); it applies them in order and skips spent ones.
+    const available = rows.filter((r) => r.code && !r.status).slice(0, 15).map((r) => r.code);
+    if (available.length === 0) {
       throw new Error('No gift card with an empty Status column found in the sheet');
     }
-    return firstAvailable.code;
+    return available.join(',');
   } catch (err) {
     const fallback = process.env.GIFT_CARD_NUMBER;
     if (fallback) return fallback;
